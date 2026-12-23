@@ -51,6 +51,8 @@ class adaptive_rate_control_impl : public adaptive_rate_control {
   void set_tier4_enabled(bool enabled);
   void update_quality(float snr_db, float ber, float quality_score) override;
   modulation_mode_t recommend_mode(float snr_db, float ber) const override;
+  modulation_mode_t recommend_mode_among(
+      float snr_db, float ber, const std::vector<modulation_mode_t>& allowed) const override;
   int get_data_rate() const override;
   
   // Check if a mode is a Tier 4 mode

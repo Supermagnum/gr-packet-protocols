@@ -46,8 +46,12 @@ void bind_ax25_encoder(py::module& m)
              py::arg("digipeaters") = "",
              py::arg("command_response") = false,
              py::arg("poll_final") = false,
+             py::arg("payload_length") = 1,
              D(ax25_encoder, make))
 
+        .def("set_payload_length",
+             &ax25_encoder::set_payload_length,
+             py::arg("payload_length"))
 
         ;
 }

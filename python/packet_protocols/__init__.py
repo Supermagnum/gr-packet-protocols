@@ -21,6 +21,7 @@ except ModuleNotFoundError:
 
 # import any pure python here
 from .adaptive_modulator import adaptive_modulator
+from .adaptive_demodulator import adaptive_demodulator
 from .modulation_switch import modulation_switch
 # pluto_ptt_control may not be available if module wasn't fully installed
 try:

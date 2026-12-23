@@ -39,7 +39,8 @@ class PACKET_PROTOCOLS_API fx25_decoder : virtual public gr::block {
     /*!
      * \brief Return a shared_ptr to a new instance of packet_protocols::fx25_decoder.
      */
-    static sptr make();
+    static sptr make(int interleaver_depth = 1);
+    virtual void set_interleaver_depth(int depth) = 0;
 };
 
 } // namespace packet_protocols

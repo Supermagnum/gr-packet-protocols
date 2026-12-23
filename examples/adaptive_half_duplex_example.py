@@ -319,7 +319,6 @@ class adaptive_half_duplex_flowgraph(gr.top_block):
     def _setup_quality_updates(self):
         """Setup periodic quality updates to drive adaptation"""
         def update_quality():
-            import random
             while True:
                 time.sleep(1.0)  # Update every second
                 
@@ -328,18 +327,13 @@ class adaptive_half_duplex_flowgraph(gr.top_block):
                     if self.ptt_state:  # TX mode - skip quality updates
                         continue
                 
-                # Get quality metrics from RX quality monitor
+                # Get quality metrics from RX quality monitor / SNR probe
                 snr_db = self.rx_quality_monitor.get_snr()
                 ber = self.rx_quality_monitor.get_ber()
                 quality_score = self.rx_quality_monitor.get_quality_score()
                 
-                # If no measurements yet, simulate
                 if snr_db == 0.0:
-                    snr_db = 10.0 + random.uniform(-5, 10)
-                    ber = max(0.0, min(0.01, 0.001 * (20 - snr_db) / 10))
-                    quality_score = min(1.0, max(0.0, (snr_db - 5) / 20))
-                    self.rx_quality_monitor.update_snr(snr_db)
-                    self.rx_quality_monitor.update_ber(ber)
+                    continue
                 
                 # Update adaptive rate control
                 self.shared_rate_control.update_quality(

@@ -187,18 +187,14 @@ class adaptive_speed_flowgraph(gr.top_block):
         - Frame error rate from successful/failed frame counts
         """
         def update_quality():
-            import random
             while True:
                 time.sleep(1.0)  # Update every second
-                
-                # Simulate varying SNR (in real system, get from SNR estimator)
-                snr_db = 10.0 + random.uniform(-5, 10)  # SNR between 5-20 dB
-                
-                # Simulate BER (inversely related to SNR)
-                ber = max(0.0, min(0.01, 0.001 * (20 - snr_db) / 10))
-                
-                # Calculate quality score (0.0-1.0)
-                quality_score = min(1.0, max(0.0, (snr_db - 5) / 20))
+
+                snr_db = self.quality_monitor.get_snr()
+                if snr_db == 0.0:
+                    continue
+                ber = self.quality_monitor.get_ber()
+                quality_score = self.quality_monitor.get_quality_score()
                 
                 # Update link quality monitor
                 self.quality_monitor.update_snr(snr_db)

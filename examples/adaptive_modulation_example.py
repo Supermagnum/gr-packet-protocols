@@ -226,12 +226,13 @@ class top_block(gr.top_block, Qt.QWidget):
         """Setup periodic quality updates to trigger mode adaptation"""
         def update_quality():
             # Simulate varying SNR
-            import random
             while True:
                 time.sleep(1.0)  # Update every second
-                snr_db = 10.0 + random.uniform(-5, 10)  # SNR between 5-20 dB
-                ber = max(0.0, min(0.01, 0.001 * (20 - snr_db) / 10))  # BER inversely related to SNR
-                quality_score = min(1.0, max(0.0, (snr_db - 5) / 20))  # Quality score 0-1
+                snr_db = self.packet_protocols_link_quality_monitor_0.get_snr()
+                if snr_db == 0.0:
+                    continue
+                ber = self.packet_protocols_link_quality_monitor_0.get_ber()
+                quality_score = self.packet_protocols_link_quality_monitor_0.get_quality_score()
 
                 # Update link quality monitor
                 self.packet_protocols_link_quality_monitor_0.update_snr(snr_db)

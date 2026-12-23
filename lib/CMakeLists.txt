@@ -13,6 +13,7 @@ include(GrPlatform) #define LIB_SUFFIX
 
 list(APPEND packet_protocols_sources
     ax25_protocol.c
+    fx25_il2p_codec.cc
     ax25_encoder_impl.cc
     ax25_decoder_impl.cc
     fx25_encoder_impl.cc

@@ -13,10 +13,11 @@ def ax25_ui_payload(pdu: bytes) -> bytes:
 
 
 def fx25_first_payload_byte(decoded_block: bytes) -> int:
-    """FX.25 decoder emits one full RS data block per frame; payload is zero-padded to k."""
-    if not decoded_block:
+    """FX.25 decoder emits the recovered AX.25 PDU; info starts at octet 16."""
+    info = ax25_ui_payload(decoded_block)
+    if not info:
         return -1
-    return decoded_block[0] & 0xFF
+    return info[0] & 0xFF
 
 
 def split_fixed_chunks(buf: bytes, chunk_len: int):

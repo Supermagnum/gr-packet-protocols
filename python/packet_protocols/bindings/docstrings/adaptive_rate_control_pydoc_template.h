@@ -64,5 +64,9 @@ static const char* __doc_gr_packet_protocols_adaptive_rate_control_recommend_mod
     R"doc()doc";
 
 
+static const char* __doc_gr_packet_protocols_adaptive_rate_control_recommend_mode_among =
+    R"doc()doc";
+
+
 static const char* __doc_gr_packet_protocols_adaptive_rate_control_get_data_rate =
     R"doc()doc";

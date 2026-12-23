@@ -22,6 +22,7 @@ add_subdirectory(bindings)
 gr_python_install(FILES 
     __init__.py
     adaptive_modulator.py
+    adaptive_demodulator.py
     modulation_switch.py
     DESTINATION ${GR_PYTHON_DIR}/gnuradio/packet_protocols)
 
@@ -51,3 +52,5 @@ GR_ADD_TEST(qa_rs_fec_codec ${PYTHON_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/qa_
 GR_ADD_TEST(qa_rs_cpp_golden_match ${PYTHON_EXECUTABLE}
             ${CMAKE_CURRENT_SOURCE_DIR}/qa_rs_cpp_golden_match.py)
 GR_ADD_TEST(qa_packet_iq_chain ${PYTHON_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/qa_packet_iq_chain.py)
+GR_ADD_TEST(qa_modulation_negotiation ${PYTHON_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/qa_modulation_negotiation.py)
+GR_ADD_TEST(qa_adaptive_modem ${PYTHON_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/qa_adaptive_modem.py)

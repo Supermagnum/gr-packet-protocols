@@ -1,455 +1,572 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 #
-# Copyright 2024 gr-packet-protocols
-#
-# This file is part of gr-packet-protocols
-#
 # SPDX-License-Identifier: GPL-3.0-or-later
 #
+"""Adaptive modulator. Input is one unpacked bit per byte.
 
-from gnuradio import gr
+All modes share one sample rate. Each mode uses its own samples-per-symbol so
+that switching the mode changes the baud rate. 8FSK and 16FSK are true M-FSK
+tone sets, not 4FSK.
+"""
+
+import math
+
+from gnuradio import analog
 from gnuradio import blocks
 from gnuradio import digital
-from gnuradio.analog import cpm
+from gnuradio import filter
+from gnuradio import gr
+from gnuradio.filter import firdes
+import numpy
 
-# Import modulation_switch - try installed module first, fall back to local
 try:
-    from gnuradio.packet_protocols import modulation_switch
+    from gnuradio.packet_protocols.modulation_switch import modulation_switch as ModulationSwitch
 except ImportError:
-    # Fall back to local import if installed module doesn't have it
     try:
-        from .modulation_switch import modulation_switch
+        from .modulation_switch import modulation_switch as ModulationSwitch
     except ImportError:
-        # Last resort: import from same directory
-        from modulation_switch import modulation_switch
+        from modulation_switch import modulation_switch as ModulationSwitch
+
+
+def _import_packet_protocols():
+    try:
+        from gnuradio import packet_protocols
+
+        return packet_protocols
+    except (ImportError, ModuleNotFoundError):
+        from . import packet_protocols_python as pp_python
+
+        class PacketProtocols:
+            modulation_mode_t = pp_python.modulation_mode_t
+            adaptive_rate_control = pp_python.adaptive_rate_control
+
+        return PacketProtocols()
+
+
+# Known bits sent before every burst. The demodulator uses them to recover
+# absolute carrier phase and gain. Non-differential PSK and QAM otherwise
+# lose the constellation when the channel starts at an arbitrary phase.
+# The sequence must not repeat under a short shift, or correlation can lock
+# onto a rotated copy of the same training symbols.
+def _training_bits(count=2064, seed=0xC0FFEE):
+    bits = []
+    state = seed
+    for i in range(count):
+        state = (1664525 * state + 1013904223 + 97 * i) & 0xFFFFFFFF
+        bits.append((state >> 17) & 1)
+    return bits
+
+
+# 2064 bits divide every supported bits-per-symbol value: 1, 2, 3, 4, 6 and 8.
+TRAINING_BITS = _training_bits()
+
+# Linear modes insert pilots so the demodulator can reacquire phase after a
+# fade. Lengths divide every supported bits-per-symbol value, including 3 and 6.
+PILOT_DATA_BITS = 384
+PILOT_BITS = [((i * 41) ^ (i >> 1) ^ 0x3C) & 1 for i in range(48)]
+
+
+class pilot_bit_inserter(gr.basic_block):
+    """Insert PILOT_BITS after every PILOT_DATA_BITS of caller data."""
+
+    def __init__(self):
+        gr.basic_block.__init__(
+            self,
+            name="pilot_bit_inserter",
+            in_sig=[numpy.uint8],
+            out_sig=[numpy.uint8],
+        )
+        self._data_left = PILOT_DATA_BITS
+        self._pilot_at = 0
+
+    def forecast(self, noutput_items, ninputs):
+        if self._pilot_at > 0:
+            return [0] * ninputs
+        return [noutput_items] * ninputs
+
+    def general_work(self, input_items, output_items):
+        out = output_items[0]
+        produced = 0
+        consumed = 0
+        incoming = input_items[0]
+        while produced < len(out):
+            if self._pilot_at > 0 or self._data_left == 0:
+                if self._pilot_at == 0:
+                    self._pilot_at = 1
+                    self._data_left = PILOT_DATA_BITS
+                idx = self._pilot_at - 1
+                if idx >= len(PILOT_BITS):
+                    self._pilot_at = 0
+                    continue
+                out[produced] = PILOT_BITS[idx]
+                produced += 1
+                self._pilot_at += 1
+                if self._pilot_at > len(PILOT_BITS):
+                    self._pilot_at = 0
+                continue
+            if consumed >= len(incoming):
+                break
+            out[produced] = int(incoming[consumed]) & 1
+            produced += 1
+            consumed += 1
+            self._data_left -= 1
+        self.consume(0, consumed)
+        return produced
+
+
+class linear_pilot_mod(gr.hier_block2):
+    """Linear modulator that prefixes periodic pilot bits."""
+
+    def __init__(self, inner):
+        gr.hier_block2.__init__(
+            self,
+            "linear_pilot_mod",
+            gr.io_signature(1, 1, gr.sizeof_char),
+            gr.io_signature(1, 1, gr.sizeof_gr_complex),
+        )
+        self.pilots = pilot_bit_inserter()
+        self.inner = inner
+        self.connect(self, self.pilots, self.inner, self)
+
+
+class training_prefix(gr.basic_block):
+    """Emit TRAINING_BITS, then pass the caller bit stream through."""
+
+    def __init__(self, bits=None):
+        gr.basic_block.__init__(
+            self,
+            name="training_prefix",
+            in_sig=[numpy.uint8],
+            out_sig=[numpy.uint8],
+        )
+        self._bits = list(TRAINING_BITS if bits is None else bits)
+        self._sent = 0
+
+    def forecast(self, noutput_items, ninputs):
+        if self._sent < len(self._bits):
+            return [0] * ninputs
+        return [noutput_items] * ninputs
+
+    def general_work(self, input_items, output_items):
+        out = output_items[0]
+        if self._sent < len(self._bits):
+            n = min(len(out), len(self._bits) - self._sent)
+            out[:n] = self._bits[self._sent : self._sent + n]
+            self._sent += n
+            self.consume(0, 0)
+            return n
+        n = min(len(input_items[0]), len(out))
+        if n:
+            out[:n] = input_items[0][:n]
+        self.consume(0, n)
+        return n
+
+
+# Baud rates that match adaptive_rate_control data rates.
+MODE_BAUD = {
+    "MODE_2FSK": 1200,
+    "MODE_4FSK": 1200,
+    "MODE_8FSK": 1200,
+    "MODE_16FSK": 1200,
+    "MODE_BPSK": 1200,
+    "MODE_QPSK": 1200,
+    "MODE_8PSK": 1200,
+    "MODE_QAM16": 2400,
+    "MODE_QAM64_6250": 6250,
+    "MODE_QAM64_12500": 12500,
+    "MODE_QAM256": 12500,
+    "MODE_BPSK_12500": 12500,
+    "MODE_QPSK_12500": 12500,
+    "MODE_8PSK_12500": 12500,
+    "MODE_QAM16_12500": 12500,
+    "MODE_SOQPSK_1M": 781000,
+    "MODE_SOQPSK_5M": 3900000,
+    "MODE_SOQPSK_10M": 7800000,
+    "MODE_SOQPSK_20M": 15600000,
+    "MODE_SOQPSK_40M": 31300000,
+}
+
+MODE_BITS = {
+    "MODE_2FSK": 1,
+    "MODE_4FSK": 2,
+    "MODE_8FSK": 3,
+    "MODE_16FSK": 4,
+    "MODE_BPSK": 1,
+    "MODE_QPSK": 2,
+    "MODE_8PSK": 3,
+    "MODE_QAM16": 4,
+    "MODE_QAM64_6250": 6,
+    "MODE_QAM64_12500": 6,
+    "MODE_QAM256": 8,
+    "MODE_BPSK_12500": 1,
+    "MODE_QPSK_12500": 2,
+    "MODE_8PSK_12500": 3,
+    "MODE_QAM16_12500": 4,
+    "MODE_SOQPSK_1M": 2,
+    "MODE_SOQPSK_5M": 2,
+    "MODE_SOQPSK_10M": 2,
+    "MODE_SOQPSK_20M": 2,
+    "MODE_SOQPSK_40M": 2,
+}
+
+# Occupied bandwidth estimates used for the 144.900 MHz 12 kHz rule.
+# FSK: Carson with modulation index 0.5. Linear modes: baud * (1 + 0.35).
+def occupied_bandwidth_hz(mode_name):
+    baud = MODE_BAUD[mode_name]
+    bits = MODE_BITS[mode_name]
+    if "FSK" in mode_name:
+        arity = 1 << bits
+        return baud * (arity + 1) * 0.5 + baud
+    return baud * 1.35
+
+
+def modes_fitting_bandwidth(max_hz, enable_tier4=False):
+    names = []
+    for name in MODE_BAUD:
+        if name.startswith("MODE_SOQPSK") and not enable_tier4:
+            continue
+        if occupied_bandwidth_hz(name) <= max_hz:
+            names.append(name)
+    return names
+
+
+def samples_per_symbol_for(sample_rate, baud):
+    sps = float(sample_rate) / float(baud)
+    if sps < 2.0:
+        raise ValueError(
+            "sample_rate %s is too low for baud %s (need sps >= 2)" % (sample_rate, baud)
+        )
+    return sps
+
+
+def bits_to_symbols(bits_per_symbol):
+    """Group unpacked bits (one bit per byte) into one symbol index per byte."""
+    return blocks.repack_bits_bb(1, bits_per_symbol, "", False, gr.GR_MSB_FIRST)
+
+
+def mfsk_internal_sps(arity):
+    """Samples per symbol so M-FSK tones stay inside Nyquist at baud*sps."""
+    # Highest tone is ((arity-1)/2)*baud. Need sample_rate > 2*fmax, i.e. sps > arity-1.
+    return max(4, int(arity) * 2)
+
+
+# Linear PSK/QAM clock recovery needs more than 4 samples/symbol. At 4 sps,
+# Mueller-Muller recovery loses lock on AX.25/FX.25 flag runs (symbols 7 and 14).
+LINEAR_INTERNAL_SPS = 16
+
+
+class mfsk_mod(gr.hier_block2):
+    """M-FSK modulator. Input is unpacked bits. Output is complex baseband."""
+
+    def __init__(self, arity, sample_rate, samples_per_symbol):
+        gr.hier_block2.__init__(
+            self,
+            "mfsk_mod",
+            gr.io_signature(1, 1, gr.sizeof_char),
+            gr.io_signature(1, 1, gr.sizeof_gr_complex),
+        )
+        bits = int(round(math.log2(arity)))
+        baud = float(sample_rate) / float(samples_per_symbol)
+        tones = []
+        for k in range(arity):
+            tones.append((k - (arity - 1) / 2.0) * baud)
+        self.packer = bits_to_symbols(bits)
+        self.mapper = digital.chunks_to_symbols_bf(tones, 1)
+        interp = max(1, int(round(samples_per_symbol)))
+        self.repeat = blocks.repeat(gr.sizeof_float, interp)
+        sensitivity = 2.0 * math.pi / float(sample_rate)
+        self.fm = analog.frequency_modulator_fc(sensitivity)
+        self.connect(self, self.packer, self.mapper, self.repeat, self.fm, self)
+
+    def set_samples_per_symbol(self, samples_per_symbol):
+        self.repeat.set_interpolation(max(1, int(round(samples_per_symbol))))
+
+
+def _psk_points(constellation_points):
+    const = digital.psk.psk_constellation(
+        constellation_points, mod_code=digital.utils.mod_codes.GRAY_CODE, differential=False
+    )
+    return list(const.points()), const
+
+
+def _qam_points(constellation_points):
+    const = digital.qam.qam_constellation(
+        constellation_points=constellation_points,
+        differential=False,
+        mod_code="gray",
+    )
+    return list(const.points()), const
+
+
+class packed_psk_mod(gr.hier_block2):
+    """Linear PSK. Input is one unpacked bit per byte; symbols are not packed."""
+
+    def __init__(self, constellation_points, samples_per_symbol):
+        gr.hier_block2.__init__(
+            self,
+            "packed_psk_mod",
+            gr.io_signature(1, 1, gr.sizeof_char),
+            gr.io_signature(1, 1, gr.sizeof_gr_complex),
+        )
+        bits = int(round(math.log2(constellation_points)))
+        points, self.const = _psk_points(constellation_points)
+        self.packer = bits_to_symbols(bits)
+        self.mapper = digital.chunks_to_symbols_bc(points, 1)
+        interp = max(1, int(round(samples_per_symbol)))
+        self.repeat = blocks.repeat(gr.sizeof_gr_complex, interp)
+        self.connect(self, self.packer, self.mapper, self.repeat, self)
+
+
+class packed_qam_mod(gr.hier_block2):
+    """Linear QAM. Input is one unpacked bit per byte; symbols are not packed."""
+
+    def __init__(self, constellation_points, samples_per_symbol):
+        gr.hier_block2.__init__(
+            self,
+            "packed_qam_mod",
+            gr.io_signature(1, 1, gr.sizeof_char),
+            gr.io_signature(1, 1, gr.sizeof_gr_complex),
+        )
+        bits = int(round(math.log2(constellation_points)))
+        points, self.const = _qam_points(constellation_points)
+        self.packer = bits_to_symbols(bits)
+        self.mapper = digital.chunks_to_symbols_bc(points, 1)
+        interp = max(1, int(round(samples_per_symbol)))
+        self.repeat = blocks.repeat(gr.sizeof_gr_complex, interp)
+        self.connect(self, self.packer, self.mapper, self.repeat, self)
+
+
+def _ratio(sample_rate, internal_rate):
+    from fractions import Fraction
+
+    frac = Fraction(sample_rate / internal_rate).limit_denominator(1000)
+    return frac.numerator, frac.denominator
+
+
+def integer_samples_per_symbol(sample_rate, baud):
+    """Return integer samples/symbol when the common rate divides the baud rate."""
+    sps = float(sample_rate) / float(baud)
+    rounded = int(round(sps))
+    if rounded >= 4 and abs(sps - rounded) < 1e-6:
+        return rounded
+    return None
+
+
+# Narrower transition than the GNU Radio default. The default resampler
+# and a 0.2 fractional bandwidth leave enough ISI to break 64-QAM and
+# 256-QAM after resampling. A 0.1 transition recovered QAM256 at 48 kHz.
+RESAMPLER_FRACTIONAL_BW = 0.1
+
+
+class resample_to_common(gr.hier_block2):
+    """Run a modulator at baud*internal_sps, then resample to the common sample rate."""
+
+    def __init__(self, inner, baud, sample_rate, internal_sps=4):
+        gr.hier_block2.__init__(
+            self,
+            "resample_to_common",
+            gr.io_signature(1, 1, gr.sizeof_char),
+            gr.io_signature(1, 1, gr.sizeof_gr_complex),
+        )
+        internal = float(baud) * float(internal_sps)
+        interp, decim = _ratio(float(sample_rate), internal)
+        self.inner = inner
+        self.rr = filter.rational_resampler_ccc(interp, decim, [], RESAMPLER_FRACTIONAL_BW)
+        self.connect(self, self.inner, self.rr, self)
 
 
 class adaptive_modulator(gr.hier_block2):
-    """
-    Adaptive Modulator - Automatically switches between modulation modes
-    based on link quality.
+    """Bits in, complex baseband out. Mode switch changes baud via sps."""
 
-    This hierarchical block integrates adaptive_rate_control with actual
-    GNU Radio modulation blocks, automatically switching between them.
-
-    IMPORTANT: Baud Rate vs. Bit Rate
-    ---------------------------------
-    The actual baud rate (symbol rate) depends on the sample rate of your
-    flowgraph, not just samples_per_symbol. The relationship is:
-    
-        baud_rate = sample_rate / samples_per_symbol
-    
-    For example, with sample_rate=96000 and samples_per_symbol=2:
-        baud_rate = 96000 / 2 = 48000 baud
-    
-    The bit rate (bps) depends on the modulation scheme:
-        - 2FSK: 1 bit/symbol → 48000 bps
-        - 4FSK: 2 bits/symbol → 96000 bps
-        - QPSK: 2 bits/symbol → 96000 bps
-        - 16-QAM: 4 bits/symbol → 192000 bps
-        - 64-QAM: 6 bits/symbol → 288000 bps
-        - 256-QAM: 8 bits/symbol → 384000 bps
-    
-    To achieve specific baud rates (e.g., 1200, 2400, 6250, 12500), you must
-    configure your flowgraph's sample rate accordingly. For example:
-        - 1200 baud: sample_rate = 1200 * samples_per_symbol = 2400 Hz (with sps=2)
-        - 2400 baud: sample_rate = 2400 * samples_per_symbol = 4800 Hz (with sps=2)
-        - 6250 baud: sample_rate = 6250 * samples_per_symbol = 12500 Hz (with sps=2)
-        - 12500 baud: sample_rate = 12500 * samples_per_symbol = 25000 Hz (with sps=2)
-
-    Args:
-        initial_mode: Initial modulation mode (modulation_mode_t enum)
-        samples_per_symbol: Samples per symbol for modulation (default: 2)
-        enable_adaptation: Enable automatic rate adaptation (default: True)
-        hysteresis_db: Hysteresis in dB to prevent rapid switching (default: 2.0)
-        enable_tier4: Enable Tier 4 broadband modes (default: False)
-            ⚠️ WARNING: Tier 4 requires 1-40 MHz bandwidth. Only for 23cm/13cm bands!
-    
-    Note:
-        All modulators process the input stream simultaneously. The switch
-        block selects which modulator's output to use. This means the input
-        data is consumed by all modulators, which is necessary for seamless
-        mode switching but may affect performance with many modulation modes.
-    """
-
-    def __init__(self, initial_mode=None, samples_per_symbol=2,
-                 enable_adaptation=True, hysteresis_db=2.0, enable_tier4=False):
-        # Import here to avoid circular dependencies
-        # Try installed module first, handle gracefully if incomplete
-        try:
-            from gnuradio import packet_protocols
-        except (ImportError, ModuleNotFoundError):
-            # If installed module fails (e.g., missing pluto_ptt_control),
-            # try to import just what we need from C++ bindings
-            try:
-                # Import the C++ bindings directly
-                from . import packet_protocols_python as pp_python
-                # Create a minimal packet_protocols module with needed attributes
-                class PacketProtocols:
-                    modulation_mode_t = pp_python.modulation_mode_t
-                    adaptive_rate_control = pp_python.adaptive_rate_control
-                packet_protocols = PacketProtocols()
-            except (ImportError, AttributeError) as e:
-                # If C++ bindings also fail, we can't proceed
-                raise ImportError(
-                    f"Cannot import packet_protocols module. "
-                    f"Both installed module and C++ bindings failed. "
-                    f"Please rebuild and reinstall the module. "
-                    f"Original error: {e}"
-                )
-
+    def __init__(
+        self,
+        initial_mode=None,
+        samples_per_symbol=2,
+        enable_adaptation=True,
+        hysteresis_db=2.0,
+        enable_tier4=False,
+        sample_rate=300000,
+        fixed_mode=False,
+    ):
+        packet_protocols = _import_packet_protocols()
         if initial_mode is None:
             initial_mode = packet_protocols.modulation_mode_t.MODE_2FSK
 
         gr.hier_block2.__init__(
             self,
             "adaptive_modulator",
-            gr.io_signature(1, 1, gr.sizeof_char),  # Input: bytes
-            gr.io_signature(1, 1, gr.sizeof_gr_complex)  # Output: complex
+            gr.io_signature(1, 1, gr.sizeof_char),
+            gr.io_signature(1, 1, gr.sizeof_gr_complex),
         )
 
-        # Store packet_protocols for use in _create_modulators
         self.d_packet_protocols = packet_protocols
-
+        self.d_sample_rate = float(sample_rate)
         self.d_samples_per_symbol = samples_per_symbol
         self.d_current_mode = initial_mode
-        self.d_last_mode = initial_mode
-
-        # Create adaptive rate control
+        self.d_fixed_mode = bool(fixed_mode)
         self.d_rate_control = packet_protocols.adaptive_rate_control(
             initial_mode=initial_mode,
             enable_adaptation=enable_adaptation,
             hysteresis_db=hysteresis_db,
-            enable_tier4=enable_tier4
+            enable_tier4=enable_tier4,
         )
-
-        # Create all modulation blocks
         self.d_mod_blocks = {}
         self.d_mode_to_index = {}
         self.d_index = 0
-
-        # Create modulators for supported modes
         self._create_modulators()
-
-        # Create modulation switch block to select between modulator outputs
-        num_mods = len(self.d_mod_blocks)
-        self.d_switch = modulation_switch(
-            self.d_rate_control,
-            self.d_mode_to_index,
-            num_mods
+        self.d_switch = ModulationSwitch(
+            self.d_rate_control, self.d_mode_to_index, len(self.d_mod_blocks)
         )
-
-        # Connect input to all modulators and modulators to switch
-        # In GNU Radio, you can connect one source to multiple sinks
-        # All modulators will process the same input, and the switch selects the output
+        self.d_branch_heads = {}
+        self._keepalive = []
         self._connect_modulators()
-
-        # Connect switch output to hier_block2 output
         self.connect(self.d_switch, self)
 
-        # Store reference for mode monitoring
-        self._monitoring = False
+    def _mode_name(self, mode):
+        for name in MODE_BAUD:
+            enum_val = getattr(self.d_packet_protocols.modulation_mode_t, name, None)
+            if enum_val == mode:
+                return name
+        return None
+
+    def _sps_for(self, mode_name):
+        return samples_per_symbol_for(self.d_sample_rate, MODE_BAUD[mode_name])
+
+    def _add(self, mode, block):
+        # A fixed-mode burst does not need every modulator running. Building
+        # only the selected mode keeps a long IQ capture from modulating the
+        # same bits once per unused mode.
+        if self.d_fixed_mode and mode != self.d_current_mode:
+            return
+        self.d_mod_blocks[mode] = block
+        self.d_mode_to_index[mode] = self.d_index
+        self.d_index += 1
 
     def _create_modulators(self):
-        """Create modulation blocks for all supported modes"""
-        sps = self.d_samples_per_symbol
-        packet_protocols = self.d_packet_protocols
+        pp = self.d_packet_protocols.modulation_mode_t
+        # Prefer an integer samples/symbol at the shared sample rate. Resample
+        # only when the baud rate does not divide that rate. A mode change
+        # still changes the baud rate.
+        sr = self.d_sample_rate
+        gfsk_sps = integer_samples_per_symbol(sr, MODE_BAUD["MODE_2FSK"])
+        if gfsk_sps is None:
+            self._add(
+                pp.MODE_2FSK,
+                resample_to_common(
+                    digital.gfsk_mod(
+                        samples_per_symbol=4, sensitivity=1.0, bt=0.35, do_unpack=False
+                    ),
+                    MODE_BAUD["MODE_2FSK"],
+                    sr,
+                ),
+            )
+        else:
+            self._add(
+                pp.MODE_2FSK,
+                digital.gfsk_mod(
+                    samples_per_symbol=gfsk_sps,
+                    sensitivity=1.0,
+                    bt=0.35,
+                    do_unpack=False,
+                ),
+            )
+        for arity, mode in ((4, pp.MODE_4FSK), (8, pp.MODE_8FSK), (16, pp.MODE_16FSK)):
+            baud = MODE_BAUD["MODE_%dFSK" % arity]
+            direct = integer_samples_per_symbol(sr, baud)
+            sps = direct if direct is not None else mfsk_internal_sps(arity)
+            inner = mfsk_mod(arity, baud * sps, sps)
+            if direct is None:
+                inner = resample_to_common(inner, baud, sr, sps)
+            self._add(mode, inner)
+        lin = LINEAR_INTERNAL_SPS
 
-        # 2FSK - GFSK modulator
-        mod_2fsk = digital.gfsk_mod(
-            samples_per_symbol=sps,
-            sensitivity=1.0,
-            bt=0.35
-        )
-        self.d_mod_blocks[packet_protocols.modulation_mode_t.MODE_2FSK] = mod_2fsk
-        self.d_mode_to_index[packet_protocols.modulation_mode_t.MODE_2FSK] = self.d_index
-        self.d_index += 1
+        def add_linear(mode, factory, baud):
+            direct = integer_samples_per_symbol(sr, baud)
+            sps = direct if direct is not None else lin
+            inner = factory(sps)
+            if direct is None:
+                inner = resample_to_common(inner, baud, sr, sps)
+            self._add(mode, inner)
 
-        # 4FSK - Use qradiolink.mod_cpm_4fsk (CPM modulator for better spectral efficiency)
-        from gnuradio import qradiolink
-        mod_4fsk = qradiolink.mod_cpm_4fsk(
-            sps=sps,
-            samp_rate=sps * 48000,  # Sample rate based on sps
-            carrier_freq=0,
-            filter_width=5000,
-            h=0.5,  # Modulation index
-            L=4,    # Pulse length
-            beta=0.3  # Roll-off factor
-        )
-        self.d_mod_blocks[packet_protocols.modulation_mode_t.MODE_4FSK] = mod_4fsk
-        self.d_mode_to_index[packet_protocols.modulation_mode_t.MODE_4FSK] = self.d_index
-        self.d_index += 1
-
-        # 8FSK - Use qradiolink.mod_cpm_4fsk with different configuration
-        # Note: qradiolink doesn't have mod_8fsk, so we'll use mod_cpm_4fsk as approximation
-        # For true 8FSK, would need custom implementation
-        mod_8fsk = qradiolink.mod_cpm_4fsk(
-            sps=sps,
-            samp_rate=sps * 48000,
-            carrier_freq=0,
-            filter_width=5000,
-            h=0.5,
-            L=4,
-            beta=0.3
-        )
-        self.d_mod_blocks[packet_protocols.modulation_mode_t.MODE_8FSK] = mod_8fsk
-        self.d_mode_to_index[packet_protocols.modulation_mode_t.MODE_8FSK] = self.d_index
-        self.d_index += 1
-
-        # 16FSK - Use qradiolink.mod_cpm_4fsk with different configuration
-        # Note: qradiolink doesn't have mod_16fsk, so we'll use mod_cpm_4fsk as approximation
-        # For true 16FSK, would need custom implementation
-        mod_16fsk = qradiolink.mod_cpm_4fsk(
-            sps=sps,
-            samp_rate=sps * 48000,
-            carrier_freq=0,
-            filter_width=5000,
-            h=0.5,
-            L=4,
-            beta=0.3
-        )
-        self.d_mod_blocks[packet_protocols.modulation_mode_t.MODE_16FSK] = mod_16fsk
-        self.d_mode_to_index[packet_protocols.modulation_mode_t.MODE_16FSK] = self.d_index
-        self.d_index += 1
-
-        # BPSK
-        mod_bpsk = digital.psk.psk_mod(
-            constellation_points=2,
-            mod_code='gray',
-            differential=False
-        )
-        self.d_mod_blocks[packet_protocols.modulation_mode_t.MODE_BPSK] = mod_bpsk
-        self.d_mode_to_index[packet_protocols.modulation_mode_t.MODE_BPSK] = self.d_index
-        self.d_index += 1
-
-        # QPSK
-        mod_qpsk = digital.psk.psk_mod(
-            constellation_points=4,
-            mod_code='gray',
-            differential=False
-        )
-        self.d_mod_blocks[packet_protocols.modulation_mode_t.MODE_QPSK] = mod_qpsk
-        self.d_mode_to_index[packet_protocols.modulation_mode_t.MODE_QPSK] = self.d_index
-        self.d_index += 1
-
-        # 8PSK
-        mod_8psk = digital.psk.psk_mod(
-            constellation_points=8,
-            mod_code='gray',
-            differential=False
-        )
-        self.d_mod_blocks[packet_protocols.modulation_mode_t.MODE_8PSK] = mod_8psk
-        self.d_mode_to_index[packet_protocols.modulation_mode_t.MODE_8PSK] = self.d_index
-        self.d_index += 1
-
-        # Tier 2: 12,500 baud PSK modes (constant envelope)
-        # BPSK @ 12,500 baud (12.5 kbps)
-        mod_bpsk_12500 = digital.psk.psk_mod(
-            constellation_points=2,
-            mod_code='gray',
-            differential=False
-        )
-        self.d_mod_blocks[packet_protocols.modulation_mode_t.MODE_BPSK_12500] = mod_bpsk_12500
-        self.d_mode_to_index[packet_protocols.modulation_mode_t.MODE_BPSK_12500] = self.d_index
-        self.d_index += 1
-
-        # QPSK @ 12,500 baud (25 kbps)
-        mod_qpsk_12500 = digital.psk.psk_mod(
-            constellation_points=4,
-            mod_code='gray',
-            differential=False
-        )
-        self.d_mod_blocks[packet_protocols.modulation_mode_t.MODE_QPSK_12500] = mod_qpsk_12500
-        self.d_mode_to_index[packet_protocols.modulation_mode_t.MODE_QPSK_12500] = self.d_index
-        self.d_index += 1
-
-        # 8PSK @ 12,500 baud (37.5 kbps)
-        mod_8psk_12500 = digital.psk.psk_mod(
-            constellation_points=8,
-            mod_code='gray',
-            differential=False
-        )
-        self.d_mod_blocks[packet_protocols.modulation_mode_t.MODE_8PSK_12500] = mod_8psk_12500
-        self.d_mode_to_index[packet_protocols.modulation_mode_t.MODE_8PSK_12500] = self.d_index
-        self.d_index += 1
-
-        # 16-QAM
-        qam16_const = digital.qam.qam_constellation(
-            constellation_points=16,
-            differential=False,
-            mod_code='gray'
-        )
-        mod_qam16 = digital.generic_mod(
-            constellation=qam16_const,
-            differential=False,
-            samples_per_symbol=sps
-        )
-        self.d_mod_blocks[packet_protocols.modulation_mode_t.MODE_QAM16] = mod_qam16
-        self.d_mode_to_index[packet_protocols.modulation_mode_t.MODE_QAM16] = self.d_index
-        self.d_index += 1
-
-        # 64-QAM @ 6,250 baud (37,500 bps)
-        qam64_const = digital.qam.qam_constellation(
-            constellation_points=64,
-            differential=False,
-            mod_code='gray'
-        )
-        mod_qam64_6250 = digital.generic_mod(
-            constellation=qam64_const,
-            differential=False,
-            samples_per_symbol=sps
-        )
-        self.d_mod_blocks[packet_protocols.modulation_mode_t.MODE_QAM64_6250] = mod_qam64_6250
-        self.d_mode_to_index[packet_protocols.modulation_mode_t.MODE_QAM64_6250] = self.d_index
-        self.d_index += 1
-
-        # 64-QAM @ 12,500 baud (75,000 bps)
-        # Same constellation, different baud rate (handled by sample rate in flowgraph)
-        mod_qam64_12500 = digital.generic_mod(
-            constellation=qam64_const,
-            differential=False,
-            samples_per_symbol=sps
-        )
-        self.d_mod_blocks[packet_protocols.modulation_mode_t.MODE_QAM64_12500] = mod_qam64_12500
-        self.d_mode_to_index[packet_protocols.modulation_mode_t.MODE_QAM64_12500] = self.d_index
-        self.d_index += 1
-
-        # 256-QAM @ 12,500 baud (100,000 bps)
-        qam256_const = digital.qam.qam_constellation(
-            constellation_points=256,
-            differential=False,
-            mod_code='gray'
-        )
-        mod_qam256 = digital.generic_mod(
-            constellation=qam256_const,
-            differential=False,
-            samples_per_symbol=sps
-        )
-        self.d_mod_blocks[packet_protocols.modulation_mode_t.MODE_QAM256] = mod_qam256
-        self.d_mode_to_index[packet_protocols.modulation_mode_t.MODE_QAM256] = self.d_index
-        self.d_index += 1
-
-        # Tier 3: 12,500 baud QAM modes (variable envelope)
-        # 16-QAM @ 12,500 baud (50 kbps)
-        mod_qam16_12500 = digital.generic_mod(
-            constellation=qam16_const,
-            differential=False,
-            samples_per_symbol=sps
-        )
-        self.d_mod_blocks[packet_protocols.modulation_mode_t.MODE_QAM16_12500] = mod_qam16_12500
-        self.d_mode_to_index[packet_protocols.modulation_mode_t.MODE_QAM16_12500] = self.d_index
-        self.d_index += 1
-
-        # Tier 4: Broadband SOQPSK modes (23cm/13cm bands, constant envelope)
-        # SOQPSK is a shaped offset QPSK with constant envelope
-        # Use QPSK with appropriate shaping for SOQPSK approximation
-        # Note: True SOQPSK requires specialized blocks, this is an approximation
-        
-        # SOQPSK @ 781 kbaud (1 Mbps) - ~1 MHz bandwidth
-        mod_soqpsk_1m = digital.psk.psk_mod(
-            constellation_points=4,
-            mod_code='gray',
-            differential=False
-        )
-        self.d_mod_blocks[packet_protocols.modulation_mode_t.MODE_SOQPSK_1M] = mod_soqpsk_1m
-        self.d_mode_to_index[packet_protocols.modulation_mode_t.MODE_SOQPSK_1M] = self.d_index
-        self.d_index += 1
-
-        # SOQPSK @ 3.9 Mbaud (5 Mbps) - ~5 MHz bandwidth
-        mod_soqpsk_5m = digital.psk.psk_mod(
-            constellation_points=4,
-            mod_code='gray',
-            differential=False
-        )
-        self.d_mod_blocks[packet_protocols.modulation_mode_t.MODE_SOQPSK_5M] = mod_soqpsk_5m
-        self.d_mode_to_index[packet_protocols.modulation_mode_t.MODE_SOQPSK_5M] = self.d_index
-        self.d_index += 1
-
-        # SOQPSK @ 7.8 Mbaud (10 Mbps) - ~10 MHz bandwidth
-        mod_soqpsk_10m = digital.psk.psk_mod(
-            constellation_points=4,
-            mod_code='gray',
-            differential=False
-        )
-        self.d_mod_blocks[packet_protocols.modulation_mode_t.MODE_SOQPSK_10M] = mod_soqpsk_10m
-        self.d_mode_to_index[packet_protocols.modulation_mode_t.MODE_SOQPSK_10M] = self.d_index
-        self.d_index += 1
-
-        # SOQPSK @ 15.6 Mbaud (20 Mbps) - ~20 MHz bandwidth
-        mod_soqpsk_20m = digital.psk.psk_mod(
-            constellation_points=4,
-            mod_code='gray',
-            differential=False
-        )
-        self.d_mod_blocks[packet_protocols.modulation_mode_t.MODE_SOQPSK_20M] = mod_soqpsk_20m
-        self.d_mode_to_index[packet_protocols.modulation_mode_t.MODE_SOQPSK_20M] = self.d_index
-        self.d_index += 1
-
-        # SOQPSK @ 31.3 Mbaud (40 Mbps) - ~40 MHz bandwidth
-        mod_soqpsk_40m = digital.psk.psk_mod(
-            constellation_points=4,
-            mod_code='gray',
-            differential=False
-        )
-        self.d_mod_blocks[packet_protocols.modulation_mode_t.MODE_SOQPSK_40M] = mod_soqpsk_40m
-        self.d_mode_to_index[packet_protocols.modulation_mode_t.MODE_SOQPSK_40M] = self.d_index
-        self.d_index += 1
-
-    def _get_mode_index(self, mode):
-        """Get selector index for a modulation mode"""
-        return self.d_mode_to_index.get(mode, 0)
+        add_linear(pp.MODE_BPSK, lambda sps: packed_psk_mod(2, sps), 1200)
+        add_linear(pp.MODE_QPSK, lambda sps: packed_psk_mod(4, sps), 1200)
+        add_linear(pp.MODE_8PSK, lambda sps: packed_psk_mod(8, sps), 1200)
+        add_linear(pp.MODE_BPSK_12500, lambda sps: packed_psk_mod(2, sps), 12500)
+        add_linear(pp.MODE_QPSK_12500, lambda sps: packed_psk_mod(4, sps), 12500)
+        add_linear(pp.MODE_8PSK_12500, lambda sps: packed_psk_mod(8, sps), 12500)
+        add_linear(pp.MODE_QAM16, lambda sps: packed_qam_mod(16, sps), 2400)
+        add_linear(pp.MODE_QAM64_6250, lambda sps: packed_qam_mod(64, sps), 6250)
+        add_linear(pp.MODE_QAM64_12500, lambda sps: packed_qam_mod(64, sps), 12500)
+        add_linear(pp.MODE_QAM256, lambda sps: packed_qam_mod(256, sps), 12500)
+        add_linear(pp.MODE_QAM16_12500, lambda sps: packed_qam_mod(16, sps), 12500)
+        if hasattr(pp, "MODE_SOQPSK_1M"):
+            for name, enum_name in (
+                ("MODE_SOQPSK_1M", "MODE_SOQPSK_1M"),
+                ("MODE_SOQPSK_5M", "MODE_SOQPSK_5M"),
+                ("MODE_SOQPSK_10M", "MODE_SOQPSK_10M"),
+                ("MODE_SOQPSK_20M", "MODE_SOQPSK_20M"),
+                ("MODE_SOQPSK_40M", "MODE_SOQPSK_40M"),
+            ):
+                if self.d_sample_rate < MODE_BAUD[name] * 2:
+                    continue
+                self._add(
+                    getattr(pp, enum_name),
+                    packed_psk_mod(
+                        4,
+                        integer_samples_per_symbol(sr, MODE_BAUD[name])
+                        or LINEAR_INTERNAL_SPS,
+                    )
+                    if integer_samples_per_symbol(sr, MODE_BAUD[name]) is not None
+                    else resample_to_common(
+                        packed_psk_mod(4, LINEAR_INTERNAL_SPS),
+                        MODE_BAUD[name],
+                        sr,
+                        LINEAR_INTERNAL_SPS,
+                    ),
+                )
 
     def _connect_modulators(self):
-        """
-        Connect input to all modulators and modulators to switch inputs.
-        
-        In GNU Radio, connecting one source to multiple sinks is allowed.
-        All modulators will process the same input data, and the switch
-        block selects which modulator's output to use based on the current mode.
-        """
-        # Create a list of modulators ordered by their index
-        # The switch block expects inputs in index order (0, 1, 2, ...)
         mods_by_index = [None] * len(self.d_mod_blocks)
         for mode, mod_block in self.d_mod_blocks.items():
-            idx = self._get_mode_index(mode)
-            if 0 <= idx < len(mods_by_index):
-                mods_by_index[idx] = (mode, mod_block)
-        
-        # Connect hier_block2 input to each modulator
-        # All modulators receive the same input stream
-        for idx, (mode, mod_block) in enumerate(mods_by_index):
+            idx = self.d_mode_to_index[mode]
+            mods_by_index[idx] = mod_block
+        # Pilots are inserted before the training prefix. Putting the prefix
+        # first would splice pilots into the training sequence.
+        for idx, mod_block in enumerate(mods_by_index):
+            if mod_block is None:
+                continue
+            training = training_prefix()
+            self.d_branch_heads[idx] = training
+            self._keepalive.append(training)
+            mode = None
+            for candidate, candidate_idx in self.d_mode_to_index.items():
+                if candidate_idx == idx:
+                    mode = candidate
+                    break
+            name = self._mode_name(mode) or ""
+            if "FSK" in name:
+                self.connect(self, training, mod_block)
+            else:
+                pilots = pilot_bit_inserter()
+                self._keepalive.append(pilots)
+                self.connect(self, pilots, training, mod_block)
+        for idx, mod_block in enumerate(mods_by_index):
             if mod_block is not None:
-                self.connect(self, mod_block)
-        
-        # Connect each modulator output to the corresponding switch input
-        # The switch block has multiple inputs, one for each modulator
-        for idx, (mode, mod_block) in enumerate(mods_by_index):
-            if mod_block is not None:
-                # Connect modulator output to switch input at index idx
                 self.connect(mod_block, (self.d_switch, idx))
 
     def get_rate_control(self):
-        """Get the adaptive rate control block"""
         return self.d_rate_control
 
     def get_modulation_mode(self):
-        """Get current modulation mode"""
         return self.d_rate_control.get_modulation_mode()
 
     def set_modulation_mode(self, mode):
-        """
-        Set modulation mode manually.
-        
-        The modulation_switch block will automatically detect the mode change
-        via its work() method which polls the rate_control for the current mode.
-        """
         self.d_rate_control.set_modulation_mode(mode)
         self.d_current_mode = mode
-        # The modulation_switch block will pick up the mode change automatically
-        # in its work() method, so no explicit update needed here
 
     def set_adaptation_enabled(self, enabled):
-        """Enable/disable automatic adaptation"""
         self.d_rate_control.set_adaptation_enabled(enabled)
 
+    def get_sample_rate(self):
+        return self.d_sample_rate

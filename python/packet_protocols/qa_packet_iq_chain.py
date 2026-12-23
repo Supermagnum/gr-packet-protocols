@@ -33,7 +33,7 @@ from gnuradio.packet_protocols import (
     il2p_encoder,
 )
 
-from qa_codec_utils import ax25_ui_payload, fx25_first_payload_byte
+from qa_codec_utils import ax25_ui_payload
 
 PRE_BURST_BITS = 48000
 POST_BURST_BITS = 32000
@@ -78,7 +78,9 @@ class qa_packet_iq_chain(gr_unittest.TestCase):
         post = [((i >> 3) & 1) for i in range(POST_BURST_BITS)]
         bits = pre + frame_bits + post
 
-        mod = digital.gfsk_mod(samples_per_symbol=self.sps, sensitivity=1.0, bt=0.35)
+        mod = digital.gfsk_mod(
+            samples_per_symbol=self.sps, sensitivity=1.0, bt=0.35, do_unpack=False
+        )
         chan = channels.channel_model(
             noise_voltage=_noise_voltage_for_snr_db(snr_db),
             frequency_offset=0.0,
@@ -104,10 +106,7 @@ class qa_packet_iq_chain(gr_unittest.TestCase):
 
     def test_ax25_iq_20_db_payload(self):
         out = self._run_chain("ax25", bytes([0x42]), 20.0)
-        if len(out) < 18:
-            self.skipTest(
-                "GFSK modem did not deliver an AX.25 frame (timing-sensitive; see qa_packet_iq_chain docs)"
-            )
+        self.assertGreaterEqual(len(out), 18)
         self.assertEqual(ax25_ui_payload(out), bytes([0x42]))
 
     def test_fx25_iq_no_crash_low_snr(self):
@@ -115,21 +114,16 @@ class qa_packet_iq_chain(gr_unittest.TestCase):
 
     def test_fx25_iq_20_db_payload(self):
         out = self._run_chain("fx25", bytes([0x55]), 20.0)
-        if len(out) == 0:
-            self.skipTest(
-                "GFSK modem did not deliver an FX.25 frame (timing-sensitive; see qa_packet_iq_chain docs)"
-            )
-        self.assertEqual(fx25_first_payload_byte(out), 0x55)
+        self.assertGreater(len(out), 0)
+        payload = ax25_ui_payload(out)
+        self.assertEqual(payload, bytes([0x55]))
 
     def test_il2p_iq_no_crash_low_snr(self):
         self._run_chain("il2p", bytes([0x61]), 5.0)
 
     def test_il2p_iq_20_db_payload(self):
         out = self._run_chain("il2p", bytes([0x61]), 20.0)
-        if len(out) == 0:
-            self.skipTest(
-                "GFSK modem did not deliver an IL2P frame (timing-sensitive; see qa_packet_iq_chain docs)"
-            )
+        self.assertGreater(len(out), 0)
         self.assertEqual(out[0], 0x61)
 
 

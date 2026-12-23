@@ -2,7 +2,7 @@
 
 This file summarizes how tests are organized per branch, what was executed in a representative verification pass, and how to reproduce full automated runs. GNU Radio **main** (3.10) and **gnuradio4** (4.x) branches use separate CMake trees and must not share assumptions about APIs or loaders.
 
-Last verification note recorded here: **2026-05-12** (workspace toolchain; see §3).
+Last verification note recorded here: **2026-12-23** (workspace toolchain; see §3 and §7).
 
 ---
 
@@ -100,7 +100,7 @@ Configure-stage **`cmake/gr_python_matches_headers.py`** compares **`gnuradio4::
 - **Stale **`packet_protocols_python`** `.so`**: mismatched **`kiss_tnc::make`** (etc.) **`undefined symbol`** errors indicate **`LD_LIBRARY_PATH`** must prefer **`build/lib`** and **`PYTHONPATH`** must use **this** build's **`test_modules`** layout (matches §1.1).
 - **`GR_ADD_TEST`**: **`CMake`** **`file(WRITE …)`** test wrappers **do not** expand **`$<TARGET_FILE:…>`**; **`qa_rs_cpp_golden_match`** discovers **`test_rs_golden_vectors`** relative to **`test_modules`** (see **`qa_rs_cpp_golden_match.py`**).
 - **Pybind class bases**: duplicate **`gr::block`** entries in **`py::class_<>`** hierarchies trigger **`duplicate base class block`** at import time.
-- **`qa_packet_iq_chain.py`**: high-SNR payload assertions **`skipTest`** when the stock **`gfsk_demod`** chain emits no decoded bytes (modem stays exercised by **`*_no_crash`** cases).
+- **`qa_packet_iq_chain.py`**: a missing 20 dB payload is a failure. The test no longer skips when the GFSK chain emits no decoded bytes.
 - **`qa_il2p_encoder.py`**: do not assert raw sync octets after **`numpy.packbits`** on the stuffed bit stream; only the opening flag and preamble checks are aligned with the encoder bit order.
 - **GNU Radio 4**: headers require **`<print>`** / matching **C++23** standard library (use **GCC 14+** if **`g++`** is too old).
 - **`ctest -R`** filters must match how tests were registered; an empty or mismatched filter reports **no tests**.
@@ -131,3 +131,57 @@ Configure-stage **`cmake/gr_python_matches_headers.py`** compares **`gnuradio4::
 - [x] **`main`**: Full **`ctest`** after clean configure with matching GR 3.10 Python + **`reedsolo`** optional (see §1.1; **`reedsolo`** remains optional). §5 records **`build-full-main/`** **13 / 13** after fixing **`sync_block`** scheduling and HDLC framing for AX.25 / FX.25 / IL2P.
 - [x] **`gnuradio4`**: Full **`ctest`** against **`/opt/gnuradio4-gcc`** with **GCC 14+** (§3.2) after syncing **`detail/ReedSolomon.hpp`** (§3.2 records **13 / 13**).
 - [x] **`RS_GOLDEN_SHA256`** refreshed for the current Karn encoder output (§5).
+
+---
+
+## 7. Verification run on 2026-12-23
+
+Host GNU Radio for the **`main`** IQ and Python QA path was **3.11.0.0git-1032-gab049f6e**. The interpreter was **`/usr/bin/python3`** (3.12). **`reedsolo`** was not installed.
+
+### 7.1 Branch `main`
+
+Configure and build used the existing **`build/`** tree:
+
+```bash
+cmake -S . -B build
+cmake --build build -j
+cd build
+export PYTHONPATH="$(pwd)/test_modules${PYTHONPATH:+:$PYTHONPATH}"
+export LD_LIBRARY_PATH="$(pwd)/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+ctest --output-on-failure
+```
+
+| Item | Result |
+|------|--------|
+| `ctest` | 15 passed, 0 failed, 0 skipped |
+| `qa_packet_iq_chain.py -v` | 6 passed, 0 failed, 0 skipped |
+| `qa_rs_fec_codec.py -v` | 0 passed, 0 failed, 2 skipped (`reedsolo` missing) |
+| Import from the build tree, then interpreter shutdown | exit 0 |
+| `security/scapy_tests/run_scapy_tests.sh` | attack vectors 68 passed; AX.25 parser 80 passed; KISS parser 50 passed |
+
+Baseline before these fixes, recorded earlier in this workspace: `ctest` 13/13, with `qa_rs_fec_codec.py` skipping 2 tests and `qa_packet_iq_chain.py` skipping 3 payload checks. Import of the then-current tree failed.
+
+### 7.2 Branch `gnuradio4`
+
+```bash
+cmake -S gnuradio4 -B build-gr4 \
+  -DCMAKE_PREFIX_PATH=/opt/gnuradio4-gcc \
+  -DCMAKE_CXX_COMPILER=g++-14 \
+  -DCMAKE_C_COMPILER=gcc-14
+cmake --build build-gr4 -j
+cd build-gr4
+ctest --output-on-failure
+```
+
+| Item | Result |
+|------|--------|
+| `ctest` | 11 passed, 0 failed, 0 skipped |
+
+Baseline before these fixes: `ctest` 10/10. The new `qa_FxIl2pPublished` test is included in the 11.
+
+### 7.3 Link simulation
+
+The 1000-frame IQ simulation finished on **`main`**. `simulations/link_budget/RESULTS.md` records 3600 fixed-mode points and 48 adaptation runs. Dual-hop decode and a P.1853 rain time series were not run and are listed there as not run. They are not estimated.
+
+Adaptation pass criteria in that file require both ends to agree and the mode to step down and back up, with fewer than 40 mode changes. Most normal sweeps failed that check. The 3 cm rain sweeps stayed on `MODE_2FSK` with frame error rate 1.0 and goodput 0, which does not beat the best fixed mode.
+

@@ -18,8 +18,34 @@ import time
 # Add parent directory to path for imports
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '../../'))
 
+def _prefer_build_packet_protocols():
+    """Load this tree's module instead of a stale system install."""
+    here = os.path.dirname(os.path.abspath(__file__))
+    project_root = os.path.abspath(os.path.join(here, "../.."))
+    candidates = [
+        os.environ.get("PACKET_PROTOCOLS_TEST_MODULES", ""),
+        os.path.join(project_root, "build", "test_modules"),
+        os.path.join(project_root, "build-full-main", "test_modules"),
+    ]
+    for root in candidates:
+        if not root:
+            continue
+        helper = os.path.join(root, "gnuradio", "packet_protocols", "qa_gr_test_env.py")
+        if os.path.isfile(helper):
+            if root not in sys.path:
+                sys.path.insert(0, root)
+            pkg = os.path.join(root, "gnuradio", "packet_protocols")
+            if pkg not in sys.path:
+                sys.path.insert(0, pkg)
+            from qa_gr_test_env import ensure_build_packet_protocols_first
+
+            ensure_build_packet_protocols_first()
+            return
+
+
 try:
     from scapy.all import *
+    _prefer_build_packet_protocols()
     import gnuradio.packet_protocols as pp
     from gnuradio import gr, blocks
 except ImportError as e:

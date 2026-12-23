@@ -42,7 +42,16 @@ void bind_fx25_encoder(py::module& m)
              py::arg("fec_type") = 2,
              py::arg("interleaver_depth") = 1,
              py::arg("add_checksum") = true,
+             py::arg("payload_length") = 1,
+             py::arg("dest_callsign") = "N0CALL",
+             py::arg("dest_ssid") = "0",
+             py::arg("src_callsign") = "N1CALL",
+             py::arg("src_ssid") = "0",
              D(fx25_encoder, make))
+
+        .def("set_payload_length",
+             &fx25_encoder::set_payload_length,
+             py::arg("payload_length"))
 
 
         .def("set_fec_type",

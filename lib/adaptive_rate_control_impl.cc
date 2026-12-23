@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <vector>
 
 namespace gr {
 namespace packet_protocols {
@@ -256,8 +257,9 @@ modulation_mode_t adaptive_rate_control_impl::recommend_mode(float snr_db,
     }
 
     // Check if this mode meets requirements
-    if (snr_db >= thresholds.snr_min_dB && snr_db <= thresholds.snr_max_dB &&
-        ber <= thresholds.ber_max) {
+    // snr_max_dB is the SNR at which a still-higher mode becomes usable. It
+    // must not disqualify this mode once SNR is above that ceiling.
+    if (snr_db >= thresholds.snr_min_dB && ber <= thresholds.ber_max) {
       // Prefer higher rate if multiple modes meet requirements
       if (rate_it->second > best_rate) {
         best_mode = mode;
@@ -266,6 +268,51 @@ modulation_mode_t adaptive_rate_control_impl::recommend_mode(float snr_db,
     }
   }
 
+  return best_mode;
+}
+
+modulation_mode_t adaptive_rate_control_impl::recommend_mode_among(
+    float snr_db, float ber, const std::vector<modulation_mode_t>& allowed) const {
+  modulation_mode_t unconstrained = recommend_mode(snr_db, ber);
+  if (allowed.empty()) {
+    return unconstrained;
+  }
+  if (std::find(allowed.begin(), allowed.end(), unconstrained) != allowed.end()) {
+    return unconstrained;
+  }
+
+  modulation_mode_t best_mode = allowed.front();
+  int best_rate = -1;
+  bool found = false;
+  for (auto mode : allowed) {
+    if (is_tier4_mode(mode) && !d_enable_tier4) {
+      continue;
+    }
+    auto thresholds = get_thresholds(mode);
+    auto rate_it = d_mode_data_rates.find(mode);
+    if (rate_it == d_mode_data_rates.end()) {
+      continue;
+    }
+    if (snr_db >= thresholds.snr_min_dB && ber <= thresholds.ber_max) {
+      if (!found || rate_it->second > best_rate) {
+        best_mode = mode;
+        best_rate = rate_it->second;
+        found = true;
+      }
+    }
+  }
+  if (!found) {
+    // Fall back to the lowest-rate allowed mode when SNR is below every threshold.
+    int lowest = -1;
+    for (auto mode : allowed) {
+      auto rate_it = d_mode_data_rates.find(mode);
+      int rate = (rate_it == d_mode_data_rates.end()) ? 1200 : rate_it->second;
+      if (lowest < 0 || rate < lowest) {
+        lowest = rate;
+        best_mode = mode;
+      }
+    }
+  }
   return best_mode;
 }
 

@@ -14,7 +14,7 @@
 /* BINDTOOL_GEN_AUTOMATIC(0)                                                       */
 /* BINDTOOL_USE_PYGCCXML(0)                                                        */
 /* BINDTOOL_HEADER_FILE(adaptive_rate_control.h)                                        */
-/* BINDTOOL_HEADER_FILE_HASH(91ff78ca351a846915c62ec688319dd4)                     */
+/* BINDTOOL_HEADER_FILE_HASH(3b3d5d1244ad13f4750c30251652ff02)                     */
 /***********************************************************************************/
 
 #include <pybind11/complex.h>
@@ -120,6 +120,13 @@ void bind_adaptive_rate_control(py::module& m)
              py::arg("snr_db"),
              py::arg("ber"),
              D(adaptive_rate_control, recommend_mode))
+
+        .def("recommend_mode_among",
+             &adaptive_rate_control::recommend_mode_among,
+             py::arg("snr_db"),
+             py::arg("ber"),
+             py::arg("allowed"),
+             "Recommend the highest-rate mode from the allowed list")
 
 
         .def("get_data_rate",

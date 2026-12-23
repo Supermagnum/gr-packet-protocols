@@ -92,6 +92,41 @@ class qa_adaptive_rate_control(gr_unittest.TestCase):
         # 4FSK should be 2400 bps
         self.assertEqual(rate, 2400)
 
+    def test_recommend_mode_above_qam256_ceiling(self):
+        if not _has_bindings:
+            self.skipTest("adaptive_rate_control bindings not available")
+        rate_control = adaptive_rate_control(
+            initial_mode=modulation_mode_t.MODE_2FSK,
+            enable_tier4=False,
+        )
+        rec_40 = rate_control.recommend_mode(snr_db=40.0, ber=0.00001)
+        rec_401 = rate_control.recommend_mode(snr_db=40.1, ber=0.00001)
+        rec_45 = rate_control.recommend_mode(snr_db=45.0, ber=0.00001)
+        self.assertEqual(rec_40, modulation_mode_t.MODE_QAM256)
+        self.assertEqual(rec_401, modulation_mode_t.MODE_QAM256)
+        self.assertEqual(rec_45, modulation_mode_t.MODE_QAM256)
+        self.assertNotEqual(rec_401, modulation_mode_t.MODE_2FSK)
+
+    def test_recommend_mode_among_respects_allowed_list(self):
+        if not _has_bindings:
+            self.skipTest("adaptive_rate_control bindings not available")
+        rate_control = adaptive_rate_control(
+            initial_mode=modulation_mode_t.MODE_2FSK,
+            enable_tier4=False,
+        )
+        allowed = [
+            modulation_mode_t.MODE_2FSK,
+            modulation_mode_t.MODE_4FSK,
+            modulation_mode_t.MODE_QPSK,
+            modulation_mode_t.MODE_QAM16,
+            modulation_mode_t.MODE_QAM64_6250,
+        ]
+        unconstrained = rate_control.recommend_mode(snr_db=40.0, ber=0.00001)
+        self.assertNotIn(unconstrained, allowed)
+        picked = rate_control.recommend_mode_among(40.0, 0.00001, allowed)
+        self.assertIn(picked, allowed)
+        self.assertEqual(picked, modulation_mode_t.MODE_QAM64_6250)
+
     def test_recommend_mode_high_snr(self):
         if not _has_bindings:
             self.skipTest("adaptive_rate_control bindings not available")

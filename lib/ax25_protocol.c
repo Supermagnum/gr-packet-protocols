@@ -18,7 +18,7 @@
 #include <stdlib.h>
 
 // FCS polynomial for AX.25
-#define AX25_FCS_POLY 0x1021
+#define AX25_FCS_POLY 0x8408
 
 // Export functions for shared library
 #if defined(__GNUC__) && __GNUC__ >= 4

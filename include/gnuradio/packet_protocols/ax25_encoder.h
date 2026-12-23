@@ -47,7 +47,9 @@ class PACKET_PROTOCOLS_API ax25_encoder : virtual public gr::block {
     static sptr make(const std::string& dest_callsign, const std::string& dest_ssid,
                      const std::string& src_callsign, const std::string& src_ssid,
                      const std::string& digipeaters = "", bool command_response = false,
-                     bool poll_final = false);
+                     bool poll_final = false, int payload_length = 1);
+
+    virtual void set_payload_length(int payload_length) = 0;
 };
 
 } // namespace packet_protocols

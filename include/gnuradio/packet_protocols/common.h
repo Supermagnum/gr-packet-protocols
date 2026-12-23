@@ -23,6 +23,7 @@
 #define INCLUDED_PACKET_PROTOCOLS_COMMON_H
 
 #include <algorithm>
+#include <mutex>
 #include <vector>
 #include <cstdint>
 
@@ -77,6 +78,10 @@ class GaloisField256 {
 
     static void ensure_tables()
     {
+        if (s_tables_ready)
+            return;
+        static std::mutex tables_mu;
+        std::lock_guard<std::mutex> lock(tables_mu);
         if (s_tables_ready)
             return;
 

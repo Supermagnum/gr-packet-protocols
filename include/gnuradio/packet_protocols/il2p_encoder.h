@@ -42,7 +42,10 @@ class PACKET_PROTOCOLS_API il2p_encoder : virtual public gr::block {
      */
     static sptr make(const std::string& dest_callsign, const std::string& dest_ssid,
                      const std::string& src_callsign, const std::string& src_ssid,
-                     int fec_type = IL2P_FEC_RS_255_223, bool add_checksum = true);
+                     int fec_type = IL2P_FEC_RS_255_223, bool add_checksum = true,
+                     int payload_length = 1);
+
+    virtual void set_payload_length(int payload_length) = 0;
 
     /*!
      * \brief Set FEC type

@@ -25,6 +25,7 @@
 #include <gnuradio/packet_protocols/api.h>
 #include <gnuradio/packet_protocols/common.h>
 #include <gnuradio/block.h>
+#include <string>
 
 namespace gr {
 namespace packet_protocols {
@@ -41,7 +42,13 @@ class PACKET_PROTOCOLS_API fx25_encoder : virtual public gr::block {
      * \brief Return a shared_ptr to a new instance of packet_protocols::fx25_encoder.
      */
     static sptr make(int fec_type = FX25_FEC_RS_255_223, int interleaver_depth = 1,
-                     bool add_checksum = true);
+                     bool add_checksum = true, int payload_length = 1,
+                     const std::string& dest_callsign = "N0CALL",
+                     const std::string& dest_ssid = "0",
+                     const std::string& src_callsign = "N1CALL",
+                     const std::string& src_ssid = "0");
+
+    virtual void set_payload_length(int payload_length) = 0;
 
     /*!
      * \brief Set FEC type

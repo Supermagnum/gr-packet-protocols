@@ -28,8 +28,8 @@ std::vector<uint8_t> encode_negotiation_request(const std::string& station_id,
     // Proposed mode
     frame.push_back(static_cast<uint8_t>(proposed_mode));
     
-    // Number of supported modes (max 8)
-    uint8_t num_modes = std::min(static_cast<size_t>(8), supported_modes.size());
+    // Number of supported modes. The count is one octet, so at most 255 modes.
+    uint8_t num_modes = std::min(static_cast<size_t>(255), supported_modes.size());
     frame.push_back(num_modes);
     
     // Supported modes

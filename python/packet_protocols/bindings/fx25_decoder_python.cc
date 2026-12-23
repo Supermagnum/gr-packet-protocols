@@ -38,8 +38,13 @@ void bind_fx25_decoder(py::module& m)
                gr::basic_block,
                std::shared_ptr<fx25_decoder>>(m, "fx25_decoder", D(fx25_decoder))
 
-        .def(py::init(&fx25_decoder::make), D(fx25_decoder, make))
+        .def(py::init(&fx25_decoder::make),
+             py::arg("interleaver_depth") = 1,
+             D(fx25_decoder, make))
 
+        .def("set_interleaver_depth",
+             &fx25_decoder::set_interleaver_depth,
+             py::arg("depth"))
 
         ;
 }

@@ -26,7 +26,7 @@ class modulation_negotiation_impl : public modulation_negotiation {
   int d_negotiation_timeout_ms;
 
   // Negotiation state
-  mutable std::mutex d_mutex;
+  mutable std::recursive_mutex d_mutex;
   bool d_negotiating;
   std::string d_remote_station_id;
   modulation_mode_t d_negotiated_mode;
@@ -43,6 +43,11 @@ class modulation_negotiation_impl : public modulation_negotiation {
   bool d_auto_negotiation_enabled;
   adaptive_rate_control* d_rate_control;
   modulation_mode_t d_last_monitored_mode;
+  float d_remote_snr_db{ 0.0f };
+  float d_remote_ber{ 0.0f };
+  float d_remote_quality{ 0.0f };
+  bool d_have_remote_quality{ false };
+  bool d_awaiting_ack{ false };
 
  public:
   modulation_negotiation_impl(const std::string& station_id,

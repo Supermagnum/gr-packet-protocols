@@ -24,6 +24,7 @@
 
 #include <gnuradio/packet_protocols/api.h>
 #include <gnuradio/sync_block.h>
+#include <vector>
 
 namespace gr {
 namespace packet_protocols {
@@ -126,6 +127,16 @@ class PACKET_PROTOCOLS_API adaptive_rate_control : virtual public gr::sync_block
    * \return Recommended modulation mode
    */
   virtual modulation_mode_t recommend_mode(float snr_db, float ber) const = 0;
+
+  /*!
+   * \brief Recommend the highest-rate allowed mode that meets SNR and BER.
+   * \param snr_db Current SNR in dB
+   * \param ber Current BER
+   * \param allowed Modes that both ends can use on this link
+   * \return Recommended mode from \p allowed, or MODE_2FSK if none qualify
+   */
+  virtual modulation_mode_t recommend_mode_among(
+      float snr_db, float ber, const std::vector<modulation_mode_t>& allowed) const = 0;
 
   /*!
    * \brief Get data rate for current mode (bits per second)

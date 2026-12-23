@@ -122,6 +122,11 @@ class PACKET_PROTOCOLS_API modulation_negotiation : virtual public gr::sync_bloc
    */
   virtual void set_auto_negotiation_enabled(bool enabled,
                                              adaptive_rate_control* rate_control = nullptr) = 0;
+
+  /*!
+   * \brief Handle a received negotiation KISS command and payload
+   */
+  virtual void handle_negotiation_frame(uint8_t command, const uint8_t* data, size_t length) = 0;
 };
 
 } // namespace packet_protocols

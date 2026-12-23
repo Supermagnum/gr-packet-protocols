@@ -18,6 +18,7 @@
 /***********************************************************************************/
 
 #include <pybind11/complex.h>
+#include <pybind11/functional.h>
 #include <pybind11/pybind11.h>
 #include <pybind11/stl.h>
 
@@ -117,6 +118,14 @@ void bind_modulation_negotiation(py::module& m)
              py::arg("enabled"),
              py::arg("rate_control") = nullptr,
              "Enable automatic negotiation when mode changes")
+
+        .def("handle_negotiation_frame",
+             [](modulation_negotiation& self, uint8_t command, const std::vector<uint8_t>& data) {
+                 self.handle_negotiation_frame(command, data.data(), data.size());
+             },
+             py::arg("command"),
+             py::arg("data"),
+             "Handle a received negotiation KISS command and payload")
 
         ;
 

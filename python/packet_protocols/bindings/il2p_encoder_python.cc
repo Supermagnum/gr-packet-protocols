@@ -45,7 +45,12 @@ void bind_il2p_encoder(py::module& m)
              py::arg("src_ssid"),
              py::arg("fec_type") = 1,
              py::arg("add_checksum") = true,
+             py::arg("payload_length") = 1,
              D(il2p_encoder, make))
+
+        .def("set_payload_length",
+             &il2p_encoder::set_payload_length,
+             py::arg("payload_length"))
 
 
         .def("set_fec_type",
