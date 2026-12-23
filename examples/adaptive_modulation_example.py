@@ -225,7 +225,8 @@ class top_block(gr.top_block, Qt.QWidget):
     def _setup_quality_updates(self):
         """Setup periodic quality updates to trigger mode adaptation"""
         def update_quality():
-            # Simulate varying SNR
+            # Leftover GNU Radio 3 example. This placeholder SNR is not a measurement.
+            # GNU Radio 4 on this branch has no IQ modem. Use branch main for measured SNR.
             import random
             while True:
                 time.sleep(1.0)  # Update every second

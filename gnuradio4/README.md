@@ -28,13 +28,16 @@ Contributor and agent handoff (branch boundaries, completed scope, known limits)
 
 At this stage the codebase is **correct**, **tested**, and **documented**. The next work would only start if a new requirement comes in—for example GR4 Python bindings maturing enough to warrant a native IQ chain test, or a new protocol being added.
 
-## IL2P framing policy
+## FX.25 and IL2P framing
 
-The GR4 ``encodeIl2pBytes`` / ``decodeIl2pBytes`` helpers package IL2P logical frames (preamble,
-header, scrambled RS payload, optional CRC). They intentionally **omit** the HDLC-style ``0x7E``
-delimiters and NRZI bit stuffing that the ``main`` branch ``il2p_encoder`` applies for GMSK/HDLC
-on-air compatibility. Consumers needing identical over-the-air symbols as ``main`` must add that
-framing in downstream bit-processing blocks.
+``encodeFx25Bytes`` / ``decodeFx25Bytes`` use the published FX.25 format: a 64-bit correlation tag
+followed by a Reed-Solomon codeblock that contains the unmodified AX.25 frame. The decoder corrects
+Reed-Solomon first, then checks the inner AX.25 FCS. Deinterleaving reverses the interleaver.
+
+``encodeIl2pBytes`` / ``decodeIl2pBytes`` use the published IL2P format: ``0x55`` preamble,
+``0xF15E48`` sync, FEC-protected header, multiplicative scrambler ``x^9+x^4+1``, and Reed-Solomon
+payload blocks with unscrambled parity. IL2P does not use HDLC flags or bit stuffing. The ``main``
+branch GNU Radio 3 blocks use the same published FX.25 and IL2P framing.
 
 ## IQ chain tests vs modem / RF path
 

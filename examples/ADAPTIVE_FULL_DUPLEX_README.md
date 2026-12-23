@@ -10,14 +10,14 @@ This example demonstrates a complete full-duplex adaptive modulation system with
 ## Features
 
 ### 1. Link Quality Monitor Block
-- **TX Path**: Monitors quality of transmitted data
 - **RX Path**: Monitors quality of received data (SNR, BER, FER)
 - Tracks SNR, BER, and frame error rate with exponential smoothing
+- GNU Radio 4 on this branch has no IQ demodulator. IQ examples apply to the leftover GNU Radio 3 files or to branch `main`.
 
 ### 2. Adaptive Rate Control Block
 - Automatically selects optimal modulation mode based on link quality
 - Uses hysteresis to prevent rapid mode switching
-- Supports 9 modulation modes (2FSK through 64-QAM)
+- Rate control supports the adaptive mode list, including Tier 1 FSK, 12.5 kbaud PSK/QAM, legacy modes, and optional Tier 4 SOQPSK
 
 ### 3. Modulation Negotiation Block
 - Coordinates mode changes between stations

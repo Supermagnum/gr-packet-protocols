@@ -7,16 +7,12 @@ At this stage the codebase is **correct**, **tested**, and **documented**. The n
 ## Documentation Structure
 
 ### Core Documentation
-- **[Coding Standards](coding-standards.md)**: GNU Radio coding guidelines and best practices
-- **[Testing Framework](testing.md)**: Comprehensive testing documentation
-- **[Build System](build-system.md)**: CMake build system documentation
-- **[Contributing](contributing.md)**: Contribution guidelines and workflow
+- **[Testing Framework](testing.md)**: GNU Radio 4 CTest layout
+- **[test-results.md](../../test-results.md)**: Runbooks and recorded verification
+- **[gnuradio4/README.md](../../gnuradio4/README.md)**: GNU Radio 4 build notes
+- **[HANDOFF.md](../../HANDOFF.md)**: Branch boundaries and protocol notes
 
-### Technical Documentation
-- **[Architecture](architecture.md)**: System architecture and design
-- **[API Design](api-design.md)**: API design principles and patterns
-- **[Performance](performance.md)**: Performance optimization guidelines
-- **[Security](security.md)**: Security considerations and best practices
+The files `coding-standards.md`, `build-system.md`, `contributing.md`, `architecture.md`, `api-design.md`, `performance.md`, and `security.md` are not present in this directory.
 
 ## Quick Start for Developers
 
@@ -44,16 +40,15 @@ sudo apt install -y \
 git clone https://github.com/Supermagnum/gr-packet-protocols.git
 cd gr-packet-protocols
 
-# Create build directory
-mkdir build && cd build
-
-# Configure with CMake
-cmake ..
-
-# Build the module
-make -j$(nproc)
+# Configure and build the GNU Radio 4 package
+cmake -S gnuradio4 -B build-gr4 \
+  -DCMAKE_PREFIX_PATH=/opt/gnuradio4-gcc \
+  -DCMAKE_CXX_COMPILER=g++-14 \
+  -DCMAKE_C_COMPILER=gcc-14
+cmake --build build-gr4 -j
 
 # Run tests
+cd build-gr4
 ctest --output-on-failure
 
 # Generate documentation
@@ -116,17 +111,8 @@ cd ../docs
 
 ### Test Execution
 ```bash
-# Run all tests
+# Run GNU Radio 4 tests from build-gr4. See testing.md.
 ctest --output-on-failure
-
-# Run specific test categories
-ctest -R unit
-ctest -R integration
-ctest -R performance
-
-# Run Python tests
-python -m pytest tests/unit/
-python -m pytest tests/integration/
 ```
 
 ## Build System

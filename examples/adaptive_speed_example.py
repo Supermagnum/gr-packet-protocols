@@ -191,7 +191,7 @@ class adaptive_speed_flowgraph(gr.top_block):
             while True:
                 time.sleep(1.0)  # Update every second
                 
-                # Simulate varying SNR (in real system, get from SNR estimator)
+                # Leftover GNU Radio 3 example. This placeholder SNR is not a measurement.
                 snr_db = 10.0 + random.uniform(-5, 10)  # SNR between 5-20 dB
                 
                 # Simulate BER (inversely related to SNR)

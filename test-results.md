@@ -101,7 +101,7 @@ Configure-stage **`cmake/gr_python_matches_headers.py`** compares **`gnuradio4::
 - **`GR_ADD_TEST`**: **`CMake`** **`file(WRITE …)`** test wrappers **do not** expand **`$<TARGET_FILE:…>`**; **`qa_rs_cpp_golden_match`** discovers **`test_rs_golden_vectors`** relative to **`test_modules`** (see **`qa_rs_cpp_golden_match.py`**).
 - **Pybind class bases**: duplicate **`gr::block`** entries in **`py::class_<>`** hierarchies trigger **`duplicate base class block`** at import time.
 - **`qa_packet_iq_chain.py`** on **`main`**: a missing 20 dB payload is a failure. The GNU Radio 4 tree has no IQ modem test.
-- **`qa_il2p_encoder.py`**: do not assert raw sync octets after **`numpy.packbits`** on the stuffed bit stream; only the opening flag and preamble checks are aligned with the encoder bit order.
+- **IL2P framing**: published IL2P is unframed (`0x55` preamble and `0xF15E48` sync). It does not use HDLC flags or bit stuffing. GNU Radio 3 Python QA for that format lives on **`main`**.
 - **GNU Radio 4**: headers require **`<print>`** / matching **C++23** standard library (use **GCC 14+** if **`g++`** is too old).
 - **`ctest -R`** filters must match how tests were registered; an empty or mismatched filter reports **no tests**.
 
@@ -121,15 +121,15 @@ Configure-stage **`cmake/gr_python_matches_headers.py`** compares **`gnuradio4::
 - **`lib/test_rs_golden_vectors`**: passed (encode→decode round-trip and SHA over emitted codewords for all **`k`** in the FX.25 / IL2P union).
 - **`lib/test_rs_single_symbol_flip`**: passed (data-region and parity-region single-byte flips within **`t`**).
 - **`qa_rs_cpp_golden_match.py`**: passed after the **`RS_GOLDEN_SHA256`** update (**`PYTHONPATH`** / **`LD_LIBRARY_PATH`** set per §1.1 relative to **`build-full-main/`**).
-- **Python QA scheduler / HDLC (`qa_ax25_encoder` hang, FX.25, IL2P)**: **`gr::sync_block`** assumes a **1:1** byte schedule, but these blocks emit or consume **one bit per char sample** while handling multi-byte frames. That mismatch could stall **`tb.run()`** indefinitely or emit truncated streams. **`ax25_encoder` / `ax25_decoder`**, **FX.25**, and **IL2P** now use **`gr::block`** with **`forecast` / `general_work`** and bit or byte queues where needed. HDLC rules match **AX.25**: **raw MSB-first `0x7E` opening and closing delimiters**, **bit-stuffed interior only** (the **FX.25** encoder had been stuffing the closing flag, which broke end-of-frame detection and RS round-trip). **IL2P** frames are wrapped the same way on transmit; **IL2P** decode uses the shared **`STATE_DATA`** unstuff path, **`FEC` at octet index 4** (after the **`F1 5E 48`** sync), and payload extraction after **19** octets (preamble + sync + FEC + dest/src addresses).
+- **Python QA scheduler / HDLC (`qa_ax25_encoder` hang, FX.25, IL2P)**: the May 2026 GNU Radio 3 scheduler notes remain historical. Current FX.25 and IL2P on both branches use the published formats. FX.25 starts with a 64-bit correlation tag. The decoder corrects Reed-Solomon first, then checks the AX.25 FCS. IL2P uses a `0x55` preamble, `0xF15E48` sync, scrambler `x^9+x^4+1`, and Reed-Solomon payload blocks. IL2P is not HDLC-wrapped.
 - **Full **`ctest`** on **`main`** in **`build-full-main/`** with §1.1 **`PYTHONPATH`** / **`LD_LIBRARY_PATH`**: **13 / 13** passed (2026-05-12).
 
 ---
 
 ## 6. Re-run checklist before release
 
-- [x] **`main`**: Full **`ctest`** after clean configure with matching GR 3.10 Python + **`reedsolo`** optional (see §1.1; **`reedsolo`** remains optional). §5 records **`build-full-main/`** **13 / 13** after fixing **`sync_block`** scheduling and HDLC framing for AX.25 / FX.25 / IL2P.
-- [x] **`gnuradio4`**: Full **`ctest`** against **`/opt/gnuradio4-gcc`** with **GCC 14+** (§3.2) after syncing **`detail/ReedSolomon.hpp`** (§3.2 records **13 / 13**).
+- [x] **`main`**: GNU Radio 3 CTest records live on the **`main`** branch. §5 is a historical scheduler note. IL2P is no longer HDLC-framed.
+- [x] **`gnuradio4`**: Full **`ctest`** against **`/opt/gnuradio4-gcc`** with **GCC 14+**. §3.2 records the May 2026 **13 / 13** run. §7 records the 2026-12-23 run (**11** passed, including **`qa_FxIl2pPublished`**).
 - [x] **`RS_GOLDEN_SHA256`** refreshed for the current Karn encoder output (§5).
 
 ---

@@ -2,6 +2,8 @@
 
 This document describes the adaptive features added to gr-packet-protocols, including link quality monitoring, automatic rate adaptation, and modulation negotiation.
 
+GNU Radio 4 on this branch has no adaptive IQ demodulator. IQ modem tests, per-mode baud, true 8FSK/16FSK, and SNR measured from received IQ live on branch `main`. The GNU Radio 4 `AdaptiveModulator` block handles rate selection and negotiation messages. It does not generate or recover IQ.
+
 ## Overview
 
 The adaptive features system consists of three main components:

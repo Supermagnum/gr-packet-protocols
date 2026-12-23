@@ -13,7 +13,7 @@ Do not mix APIs between branches.
 
 - AX.25 uses HDLC flags, bit stuffing, and the AX.25 FCS.
 - FX.25 uses the published 64-bit correlation tags. The decoder corrects Reed-Solomon first, then checks the inner AX.25 FCS.
-- IL2P uses the published preamble, sync word, scrambler, and Reed-Solomon blocks. It does not use HDLC flags or bit stuffing.
+- IL2P uses the published format: `0x55` preamble, sync `0xF15E48`, FEC-protected header, scrambler `x^9+x^4+1`, and Reed-Solomon payload blocks. IL2P does not use HDLC flags or bit stuffing.
 - FX.25 deinterleaving reverses the interleaver.
 - `AdaptiveRateEngine::recommend_mode()` does not fall back to 2FSK merely because SNR is above a mode ceiling.
 - `recommend_mode_among()` keeps quality-feedback choices inside the supported mode list.

@@ -2,7 +2,6 @@
 
 ## Table of contents
 
-- [Modulation validation](#modulation-validation)
 - [GNU Radio 4.0](#gnu-radio-40)
 - [Features](#features)
   - [AX.25 Protocol](#ax25-protocol)
@@ -40,30 +39,13 @@
 
 ---
 
-## Modulation validation
-
-**Branch `gnuradio4`:** GNU Radio **4.x** port (`gnuradio4/`). The **GNU Radio 3.10** OOT on
-branch **`main`** has the same mode list and [VALIDATION_REPORT.md](VALIDATION_REPORT.md) there.
-
-Reference IQ for modulator blocks was checked with
-[radio-modulation-validator](https://github.com/Supermagnum/radio-modulation-validator)
-(2026-05-31). Summary: **SOFT FAIL** — 4/8 blocks passed, 4 soft fail, **0 hard fail**, 3 skipped.
-
-PSK modes (BPSK, QPSK, 8PSK, SOQPSK) passed at family and order level. FSK modes passed at
-family level; order-level soft fails (CPFSK vs 2FSK/4FSK/8FSK/M17) match classifier training
-coverage, not broken modulator output.
-
-Full per-block results: **[VALIDATION_REPORT.md](VALIDATION_REPORT.md)**
-
----
-
 **IMPORTANT NOTICE**: This is AI-generated code. The developer has a neurological condition that makes it impossible to use and learn traditional programming. The developer has put in a significant effort. This code might not work properly. Use at your own risk.
 
 This code has not been reviewed by professional coders, it is a large task. If there are tests available in the codebase, please review those and their code.
 
 ### GNU Radio 4.0
 
-A GR4-compatible port lives on branch **[gnuradio4](https://github.com/Supermagnum/gr-packet-protocols/tree/gnuradio4)** (also mirrored on [Codeberg](https://codeberg.org/Supermagnum/gr-packet-protocols)). Checkout that branch for the **`gnuradio4/`** CMake package, headers, and **`gnuradio4/README.md`** build notes (**GCC 14+** is typically required for upstream GR4 headers). Use GNU Radio 4.0 RC2 or later (for example installs under `/opt/gnuradio4-gcc`). This port is independent of the GNU Radio 3.10 **`main`** tree checked out here.
+This checkout is branch **`gnuradio4`**. Build the GNU Radio 4 package from **`gnuradio4/`** using **[gnuradio4/README.md](gnuradio4/README.md)** (**GCC 14+** is typically required). Use GNU Radio 4.0 RC2 or later (for example installs under `/opt/gnuradio4-gcc`). Do not mix these APIs with the GNU Radio 3.10 **`main`** tree. IQ modem tests and the link-budget simulation live on **`main`**.
 
 ---
 
@@ -86,18 +68,19 @@ This is offering complete packet radio protocol support for GNU Radio applicatio
 - Compatible with standard AX.25 implementations
 
 ### FX.25 Support
-- Forward Error Correction (FEC) for AX.25 frames
+- Published FX.25 framing: 64-bit correlation tag followed by a Reed-Solomon codeblock that contains the unmodified AX.25 frame
 - Full Reed-Solomon (255,k) codec implementation with error correction
 - Multiple FEC types: RS(255,239), RS(255,223), RS(255,191), RS(255,159), RS(255,127), RS(255,95), RS(255,63), RS(255,31)
-- Interleaving support for burst error correction
-- Maintains backward compatibility with standard AX.25
+- Interleaving support for burst error correction; deinterleaving reverses the interleaver
+- Decoder corrects the Reed-Solomon block first, then checks the inner AX.25 FCS
+- Compatible with standard AX.25 when the inner frame is intact
 
 
 ### IL2P Protocol
-- Improved Layer 2 Protocol implementation
-- Full Reed-Solomon (255,k) codec with error correction
-- Proper IL2P sync word (0xF15E48) and preamble (0x55)
-- Data scrambling for improved bit transitions and clock recovery
+- Improved Layer 2 Protocol using the published on-air format
+- Preamble `0x55`, sync word `0xF15E48`, FEC-protected header, multiplicative scrambler `x^9+x^4+1`
+- Full Reed-Solomon payload blocks with error correction; parity is transmitted unscrambled
+- No HDLC flags and no bit stuffing
 - FEC types: RS(255,223), RS(255,239), RS(255,247)
 - Enhanced reliability over noisy channels
 - Modern replacement for AX.25 (not backward compatible)
@@ -119,11 +102,13 @@ This is offering complete packet radio protocol support for GNU Radio applicatio
 
 ## Installation
 
+GNU Radio 4 build instructions are in **[gnuradio4/README.md](gnuradio4/README.md)**. The top-level CMake files in this checkout still describe a GNU Radio 3 module. Use `cmake -S gnuradio4` for this branch.
+
 ### Prerequisites
-- GNU Radio 3.10.12.0 or later (tested with 3.10.12.0)
-- CMake 3.16 or later
-- C++17 compatible compiler
-- Python 3 (for bindings)
+- GNU Radio 4.0 RC2 or later for the `gnuradio4/` package
+- CMake 3.22 or later for the GNU Radio 4 package
+- GCC 14 or newer is typically required for upstream GR4 headers
+- The leftover GNU Radio 3 files, if built, still need GNU Radio 3.10 and a C++17 compiler
 
 ### Build Instructions
 
@@ -170,14 +155,13 @@ brew install gnuradio cmake
 
 #### Optional Dependencies
 
-For PlutoSDR PTT control functionality:
-```bash
-pip install pylibiio
-```
+For PlutoSDR PTT control functionality, install in a virtual environment:
 
-On some systems (e.g., newer Debian/Ubuntu), you may need to use:
 ```bash
-pip install --break-system-packages pylibiio
+cd /path/to/gr-packet-protocols
+python3 -m venv .venv
+source .venv/bin/activate
+pip install pylibiio
 ```
 
 This package provides Python bindings for libiio, required to control GPIO pins on PlutoSDR devices. See `docs/PTT_CONTROL.md` for more information.
@@ -693,22 +677,20 @@ The system integrates with:
 - Built-in PTT (Push To Talk) control via serial port DTR/RTS lines
 
 ### FX.25
-- Extends AX.25 with forward error correction
-- Full Reed-Solomon (255,k) codec implementation (not stubs)
-- Multiple Reed-Solomon code options matching FX.25 specification
-- Interleaving for burst error protection
+- Published FX.25 on-air format: 64-bit correlation tag, then a Reed-Solomon codeblock containing the unmodified AX.25 frame
+- The correlation tag is outside the FEC block
+- Full Reed-Solomon (255,k) codec implementation
+- Interleaving for burst error protection; deinterleaving is reversible
+- Decoder applies Reed-Solomon correction before the AX.25 FCS check
 - Error correction capability up to (n-k)/2 errors per codeword
-- Backward compatible with standard AX.25
-
 
 ### IL2P
-- Modern packet radio protocol (not backward compatible with AX.25)
-- Full Reed-Solomon (255,k) codec with error correction
-- Proper IL2P frame structure with sync word and preamble
-- Data scrambling for improved transmission characteristics
-- Enhanced error correction capabilities
-- Improved performance over noisy channels
-- Designed as modern AX.25 replacement
+- Published IL2P on-air format (not backward compatible with AX.25)
+- Unscrambled `0x55` preamble and `0xF15E48` sync
+- Multiplicative scrambler `x^9+x^4+1`, reset per block
+- Payload scrambled, then Reed-Solomon encoded; parity transmitted unscrambled
+- No HDLC flags or bit stuffing
+- Full Reed-Solomon codec with error correction
 
 ## Contributing
 
@@ -751,10 +733,10 @@ cd security/scapy_tests
 
 ## Automated testing
 
-Full **`ctest`** workflows for this tree (GNU Radio **3.10** top-level CMake on **`main`**, and **GNU Radio 4**
-under **`gnuradio4/`**) are documented in **[test-results.md](test-results.md)**. That file lists the
-required **`PYTHONPATH`** / **`LD_LIBRARY_PATH`** settings for Python QA, Boost.UT FetchContent for GR4,
-compiler/toolchain pitfalls, and recorded verification passes.
+This branch is the GNU Radio 4 port. Build and run tests from `gnuradio4/` as documented in
+**[gnuradio4/README.md](gnuradio4/README.md)** and **[test-results.md](test-results.md)**.
+GNU Radio 4 has no IQ modem path. IQ regression, published graphs, and the link-budget simulation
+live on branch **`main`**. Do not mix GNU Radio 3 and GNU Radio 4 APIs.
 
 Contributor and agent handoff (branch boundaries, completed scope, known limits): **[HANDOFF.md](HANDOFF.md)**.
 
@@ -777,7 +759,7 @@ sudo make uninstall
 sudo ldconfig
 ```
 
-This will remove all installed files. If you don't have the build directory, see the [Installation Guide](docs/installation.md) for manual removal instructions.
+This will remove installed files from the prefix used at configure time. If the build directory is missing, remove the installed GNU Radio 4 headers and libraries from that prefix.
 
 ## Changelog
 

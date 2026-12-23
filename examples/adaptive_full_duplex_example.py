@@ -267,7 +267,7 @@ class adaptive_full_duplex_flowgraph(gr.top_block):
                 ber = self.rx_quality_monitor.get_ber()
                 quality_score = self.rx_quality_monitor.get_quality_score()
                 
-                # If no measurements yet, simulate
+                # If no measurements yet, this leftover GNU Radio 3 example uses a placeholder SNR.
                 if snr_db == 0.0:
                     snr_db = 10.0 + random.uniform(-5, 10)
                     ber = max(0.0, min(0.01, 0.001 * (20 - snr_db) / 10))

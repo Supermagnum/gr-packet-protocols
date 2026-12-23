@@ -2,6 +2,8 @@
 
 This guide provides step-by-step instructions for integrating the adaptive modulation system into your GNU Radio flowgraph.
 
+GNU Radio 4 on this branch has no IQ modem. Use branch `main` for the adaptive IQ modulator and demodulator.
+
 ## Overview
 
 The adaptive modulation system consists of:

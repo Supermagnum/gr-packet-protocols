@@ -2,6 +2,8 @@
 
 This document explains how the adaptive rate control, link quality monitor, and modulation negotiation components work together.
 
+On branch `gnuradio4`, negotiation and rate selection live in the GNU Radio 4 headers. There is no GNU Radio 4 IQ demodulator. SNR measured from received IQ is a `main` branch feature.
+
 ## Overview
 
 The adaptive modulation system has **two levels of operation**:

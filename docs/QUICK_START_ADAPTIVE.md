@@ -2,6 +2,8 @@
 
 This is a quick reference for setting up adaptive modulation. For detailed information, see [COMPLETE_INTEGRATION_GUIDE.md](COMPLETE_INTEGRATION_GUIDE.md).
 
+GNU Radio 4 on this branch has no IQ modulator or demodulator. The Python IQ examples below apply to leftover GNU Radio 3 files or to branch `main`.
+
 ## Minimal Example
 
 ```python

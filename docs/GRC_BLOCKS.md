@@ -1,6 +1,8 @@
 # GNU Radio Companion Blocks
 
-This document lists all available blocks in GNU Radio Companion for gr-packet-protocols.
+This document lists GNU Radio Companion YAML shipped in this checkout. Those YAML files describe the GNU Radio 3 block set. GNU Radio 4 blocks on this branch are header-only under `gnuradio4/include/` and are documented in `gnuradio4/README.md`. Do not mix the two APIs.
+
+Published FX.25 uses a 64-bit correlation tag. Published IL2P uses a `0x55` preamble and `0xF15E48` sync and does not use HDLC flags.
 
 ## Core Protocol Blocks
 

@@ -2,6 +2,8 @@
 
 This document explains how modulation modes are controlled in gr-packet-protocols.
 
+On branch `gnuradio4`, `AdaptiveRateEngine::recommend_mode()` does not fall back to 2FSK merely because SNR is above a mode ceiling. `recommend_mode_among()` keeps quality-feedback choices inside the supported mode list. Quality feedback does not leave the local engine on a mode that has not been negotiated.
+
 ## Current Implementation
 
 ### Mode Tracking
