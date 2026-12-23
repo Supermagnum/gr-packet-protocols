@@ -23,7 +23,8 @@ struct Il2pDecoder : gr::Block<Il2pDecoder, gr::NoTagPropagation> {
     gr::MsgPortIn  pdu_in{};
     gr::MsgPortOut pdu_out{};
 
-    gr::Annotated<bool, "expect_crc32_footer"> expect_crc32_footer{true};
+    gr::Annotated<bool, "expect_crc32_footer"> expect_crc32_footer{
+        false}; //!< Unused. Integrity is checked after Reed-Solomon correction.
 
     GR_MAKE_REFLECTABLE(Il2pDecoder, pdu_in, pdu_out, expect_crc32_footer);
 

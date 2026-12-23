@@ -27,9 +27,11 @@ struct Fx25Decoder : gr::Block<Fx25Decoder, gr::NoTagPropagation> {
     gr::MsgPortIn  pdu_in{};
     gr::MsgPortOut pdu_out{};
 
-    gr::Annotated<bool, "expect_crc16_footer"> expect_crc16_footer{true};
+    gr::Annotated<bool, "expect_crc16_footer"> expect_crc16_footer{
+        false}; //!< Published FX.25 has no extra CRC; AX.25 FCS is checked after FEC.
+    gr::Annotated<int, "interleaver_depth"> interleaver_depth{1};
 
-    GR_MAKE_REFLECTABLE(Fx25Decoder, pdu_in, pdu_out, expect_crc16_footer);
+    GR_MAKE_REFLECTABLE(Fx25Decoder, pdu_in, pdu_out, expect_crc16_footer, interleaver_depth);
 
     void start() noexcept {}
 
@@ -49,7 +51,8 @@ struct Fx25Decoder : gr::Block<Fx25Decoder, gr::NoTagPropagation> {
                 continue;
             }
             std::vector<std::uint8_t> frame(tin->begin(), tin->end());
-            const auto inner = detail::decodeFx25Bytes(frame, expect_crc16_footer.value);
+            const auto inner = detail::decodeFx25Bytes(
+                frame, expect_crc16_footer.value, interleaver_depth.value);
             if (!inner.has_value()) {
                 continue;
             }

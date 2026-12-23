@@ -31,7 +31,7 @@ struct Fx25Encoder : gr::Block<Fx25Encoder, gr::NoTagPropagation> {
     gr::Annotated<int, "fec_type">            fec_type{static_cast<int>(detail::fx25_fec_rs255_223)};
     gr::Annotated<int, "interleaver_depth">     interleaver_depth{1};
     gr::Annotated<bool, "add_crc16_footer"> add_crc16_footer{
-        true}; //!< Two-byte checksum matching the FX.25 reference implementation bundled with GR3-style sources.
+        false}; //!< Unused. Published FX.25 uses the inner AX.25 FCS after Reed-Solomon.
 
     GR_MAKE_REFLECTABLE(Fx25Encoder, pdu_in, pdu_out, fec_type, interleaver_depth, add_crc16_footer);
 

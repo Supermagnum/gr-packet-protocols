@@ -7,6 +7,7 @@
 #include <gnuradio-4.0/Tensor.hpp>
 #include <gnuradio-4.0/packet_protocols/Il2pDecoder.hpp>
 #include <gnuradio-4.0/packet_protocols/Il2pEncoder.hpp>
+#include <gnuradio-4.0/packet_protocols/detail/FxIl2pCodec.hpp>
 
 #include <algorithm>
 #include <string_view>
@@ -74,8 +75,21 @@ static suite Il2pRound = [] {
         notify(up2, std::move(frame));
         dec.processScheduledMessages();
         auto back = read_one(healed);
-        expect(back.size() >= payload.size());
+        expect(eq(back.size(), payload.size()));
         expect(std::equal(payload.begin(), payload.end(), back.begin()));
+    };
+
+    "header byte error is corrected before payload extract"_test = [] {
+        auto wired = gnuradio4::packet_protocols::detail::encodeIl2pBytes(
+            {'i', 'l', '2', 'p'}, "MYCALL", "0", "OTHER", "1", 1, false);
+        expect(wired.has_value());
+        auto frame = wired.value();
+        expect(frame.size() > 8UZ);
+        frame[6] ^= std::uint8_t{0x01};
+        auto back = gnuradio4::packet_protocols::detail::decodeIl2pBytes(frame, false);
+        expect(back.has_value());
+        expect(eq(back->size(), 4UZ));
+        expect(eq((*back)[0], std::uint8_t{'i'}));
     };
 };
 

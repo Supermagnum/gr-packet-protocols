@@ -23,7 +23,7 @@ namespace gnuradio4::packet_protocols::detail {
     frame.insert(frame.end(), station_id.begin(), station_id.begin() + id_len);
     frame.push_back(static_cast<std::uint8_t>(proposed_mode));
     const std::uint8_t num_modes =
-        static_cast<std::uint8_t>(std::min<std::size_t>(8UZ, supported_modes.size()));
+        static_cast<std::uint8_t>(std::min<std::size_t>(255UZ, supported_modes.size()));
     frame.push_back(num_modes);
     for (std::size_t i = 0; i < num_modes; ++i) {
         frame.push_back(static_cast<std::uint8_t>(supported_modes[i]));

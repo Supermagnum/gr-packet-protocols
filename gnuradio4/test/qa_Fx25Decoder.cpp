@@ -8,6 +8,7 @@
 #include <gnuradio-4.0/packet_protocols/Ax25Encoder.hpp>
 #include <gnuradio-4.0/packet_protocols/Fx25Decoder.hpp>
 #include <gnuradio-4.0/packet_protocols/Fx25Encoder.hpp>
+#include <gnuradio-4.0/packet_protocols/detail/FxIl2pCodec.hpp>
 
 #include <algorithm>
 #include <string_view>
@@ -62,7 +63,7 @@ void notify_pdu(gr::MsgPortOut& port, std::vector<std::uint8_t> octets) {
 } // namespace
 
 static suite FxDecoderSuite = [] {
-    "encode then decode survives one flipped byte"_test = [] {
+        "encode then decode survives one flipped byte"_test = [] {
         const std::vector<std::uint8_t> inner = make_inner_ax25();
 
         gnuradio4::packet_protocols::Fx25Encoder fxenc{};
@@ -84,7 +85,8 @@ static suite FxDecoderSuite = [] {
         auto frame = read_pdu(mid);
         expect(frame.size() > inner.size());
 
-        frame[frame.size() / 2] ^= std::uint8_t{0x41};
+        // Flip a byte inside the RS codeblock, after the 8-byte correlation tag.
+        frame[12] ^= std::uint8_t{0x41};
 
         gr::MsgPortOut up2{};
         gr::MsgPortIn  healed_reader{};
@@ -93,8 +95,20 @@ static suite FxDecoderSuite = [] {
         notify_pdu(up2, std::move(frame));
         fxdec.processScheduledMessages();
         auto back = read_pdu(healed_reader);
-        expect(back.size() >= inner.size());
+        expect(eq(back.size(), inner.size()));
         expect(std::equal(inner.begin(), inner.end(), back.begin()));
+    };
+
+    "correlation tag bit error still decodes"_test = [] {
+        const std::vector<std::uint8_t> inner = make_inner_ax25();
+        auto wired = gnuradio4::packet_protocols::detail::encodeFx25Bytes(inner, 2, 1, false);
+        expect(wired.has_value());
+        auto frame = wired.value();
+        frame[0] ^= std::uint8_t{0x01};
+        auto back = gnuradio4::packet_protocols::detail::decodeFx25Bytes(frame, false, 1);
+        expect(back.has_value());
+        expect(eq(back->size(), inner.size()));
+        expect(std::equal(inner.begin(), inner.end(), back->begin()));
     };
 };
 

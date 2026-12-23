@@ -155,7 +155,8 @@ struct AdaptiveModulator : gr::Block<AdaptiveModulator, gr::NoTagPropagation> {
                     static_cast<std::uint8_t>(*cmd_u64),
                     pay->data(),
                     pay->size(),
-                    [this](std::uint8_t c, std::vector<std::uint8_t>&& pb) { publish_kiss_wire(c, std::move(pb)); });
+                    [this](std::uint8_t c, std::vector<std::uint8_t>&& pb) { publish_kiss_wire(c, std::move(pb)); },
+                    rate_engine ? &*rate_engine : nullptr);
             }
         }
     }

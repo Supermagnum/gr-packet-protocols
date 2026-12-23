@@ -28,7 +28,8 @@ struct Il2pEncoder : gr::Block<Il2pEncoder, gr::NoTagPropagation> {
     gr::Annotated<std::string, "src_callsign">  src_callsign{std::string("NOCALL")};
     gr::Annotated<std::string, "src_ssid">      src_ssid{std::string("0")};
     gr::Annotated<int, "fec_type">              fec_type{static_cast<int>(detail::il2p_fec_rs255_223)};
-    gr::Annotated<bool, "add_crc32_footer"> add_crc32_footer{true};
+    gr::Annotated<bool, "add_crc32_footer"> add_crc32_footer{
+        false}; //!< Unused. Published IL2P protects header and payload with Reed-Solomon.
 
     GR_MAKE_REFLECTABLE(Il2pEncoder, pdu_in, pdu_out, dest_callsign, dest_ssid, src_callsign, src_ssid, fec_type, add_crc32_footer);
 

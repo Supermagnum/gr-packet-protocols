@@ -8,6 +8,7 @@
 #include <gnuradio-4.0/packet_protocols/AdaptiveRateControl.hpp>
 
 #include <string_view>
+#include <vector>
 
 using namespace boost::ut;
 
@@ -59,6 +60,24 @@ static suite AdaptiveRateSuite = [] {
         expect(eq(prev_t->front(), std::uint8_t{7}));
         expect(eq(cur_t->front(), std::uint8_t{0}));
         expect(r.consume(r.size()));
+    };
+
+    "recommend_mode above QAM256 ceiling stays at highest mode"_test = [] {
+        gnuradio4::packet_protocols::detail::AdaptiveRateEngine engine(
+            gnuradio4::packet_protocols::detail::ModulationMode::mode_2fsk, true, 2.F, false);
+        using M = gnuradio4::packet_protocols::detail::ModulationMode;
+        expect(engine.recommend_mode(40.F, 0.00001F) == M::mode_qam256);
+        expect(engine.recommend_mode(40.1F, 0.00001F) == M::mode_qam256);
+        expect(engine.recommend_mode(45.F, 0.00001F) == M::mode_qam256);
+    };
+
+    "recommend_mode_among stays inside the allowed list"_test = [] {
+        gnuradio4::packet_protocols::detail::AdaptiveRateEngine engine(
+            gnuradio4::packet_protocols::detail::ModulationMode::mode_2fsk, true, 2.F, false);
+        using M = gnuradio4::packet_protocols::detail::ModulationMode;
+        std::vector<M> allowed{M::mode_2fsk, M::mode_4fsk, M::mode_qpsk, M::mode_qam16, M::mode_qam64_6250};
+        expect(engine.recommend_mode(40.F, 0.00001F) == M::mode_qam256);
+        expect(engine.recommend_mode_among(40.F, 0.00001F, allowed) == M::mode_qam64_6250);
     };
 };
 

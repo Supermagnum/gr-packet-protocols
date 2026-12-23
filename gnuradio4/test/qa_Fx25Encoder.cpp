@@ -70,7 +70,9 @@ static suite FxEncode = [] {
     const auto* tens = r[0].data.value().at(gr::convert_string_domain(key)).get_if<gr::Tensor<std::uint8_t>>();
     expect(tens != nullptr);
     expect(tens->size() > inner.size());
-    expect(eq(static_cast<unsigned>(tens->data()[1]), unsigned('F')));
+    // Published FX.25 starts with an 8-byte correlation tag, not ASCII "FX25".
+    expect(tens->size() >= 8UZ);
+    expect(neq(static_cast<unsigned>(tens->data()[0]), unsigned('F')));
     expect(r.consume(r.size()));
   };
 };

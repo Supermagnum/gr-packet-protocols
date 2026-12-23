@@ -4,6 +4,7 @@
 
 #include <gnuradio-4.0/packet_protocols/detail/ModulationMode.hpp>
 
+#include <algorithm>
 #include <map>
 #include <vector>
 
@@ -46,6 +47,10 @@ public:
     void set_modulation_mode(ModulationMode mode) noexcept;
 
     [[nodiscard]] ModulationMode recommend_mode(float snr_db, float ber) const noexcept;
+
+    [[nodiscard]] ModulationMode recommend_mode_among(float snr_db,
+                                                      float ber,
+                                                      const std::vector<ModulationMode>& allowed) const noexcept;
 
     /*! Applies one quality observation. Returns true if the modulation mode changed. */
     bool update_quality(float snr_db, float ber, float quality_score) noexcept;
@@ -146,10 +151,55 @@ inline ModulationMode AdaptiveRateEngine::recommend_mode(float snr_db, float ber
         const RateThresholds t = thresholds_for(mode);
         auto                 rate_it = _mode_data_rates.find(mode);
         if (rate_it == _mode_data_rates.end()) continue;
-        if (snr_db >= t.snr_min_dB && snr_db <= t.snr_max_dB && ber <= t.ber_max) {
+        // snr_max_dB is the SNR at which a still-higher mode becomes usable.
+        // It must not disqualify this mode once SNR is above that ceiling.
+        if (snr_db >= t.snr_min_dB && ber <= t.ber_max) {
             if (rate_it->second > best_rate) {
                 best_mode = mode;
                 best_rate = rate_it->second;
+            }
+        }
+    }
+    return best_mode;
+}
+
+inline ModulationMode AdaptiveRateEngine::recommend_mode_among(
+    float snr_db, float ber, const std::vector<ModulationMode>& allowed) const noexcept {
+    ModulationMode unconstrained = recommend_mode(snr_db, ber);
+    if (allowed.empty()) {
+        return unconstrained;
+    }
+    if (std::find(allowed.begin(), allowed.end(), unconstrained) != allowed.end()) {
+        return unconstrained;
+    }
+    ModulationMode best_mode = allowed.front();
+    int            best_rate = -1;
+    bool           found     = false;
+    for (auto mode : allowed) {
+        if (isTier4(mode) && !_tier4) {
+            continue;
+        }
+        const RateThresholds t     = thresholds_for(mode);
+        auto                 rate_it = _mode_data_rates.find(mode);
+        if (rate_it == _mode_data_rates.end()) {
+            continue;
+        }
+        if (snr_db >= t.snr_min_dB && ber <= t.ber_max) {
+            if (!found || rate_it->second > best_rate) {
+                best_mode = mode;
+                best_rate = rate_it->second;
+                found     = true;
+            }
+        }
+    }
+    if (!found) {
+        int lowest = -1;
+        for (auto mode : allowed) {
+            auto rate_it = _mode_data_rates.find(mode);
+            int  rate    = (rate_it == _mode_data_rates.end()) ? 1200 : rate_it->second;
+            if (lowest < 0 || rate < lowest) {
+                lowest    = rate;
+                best_mode = mode;
             }
         }
     }
