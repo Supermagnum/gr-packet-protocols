@@ -3,6 +3,7 @@
 ## Table of contents
 
 - [GNU Radio 4.0](#gnu-radio-40)
+- [Status](#status)
 - [Features](#features)
   - [AX.25 Protocol](#ax25-protocol)
   - [FX.25 Support](#fx25-support)
@@ -52,6 +53,14 @@ This checkout is branch **`gnuradio4`**. Build the GNU Radio 4 package from **`g
 A GNU Radio out-of-tree (OOT) module implementing packet radio protocols including AX.25, FX.25, and IL2P.
 
 This is offering complete packet radio protocol support for GNU Radio applications.
+
+## Status
+
+This checkout is branch `gnuradio4`. It did not run the IQ link-budget simulation, the stepped SNR adaptation sweep, fading adaptation, 3 cm weather adaptation, or lost and corrupted negotiation-frame IQ runs.
+
+Those IQ runs were executed on branch `main`. The recorded path under test was Handheld 1 <-> Station A <-- 100 km backbone --> Station B <-> Handheld 2. Results, including adaptation failures, are in the `main` copy of `simulations/link_budget/RESULTS.md`. End-to-end dual-hop decode and re-encode was not run as a separate matrix. The P.1853 rain-fade time series was not implemented.
+
+GNU Radio 4 on this branch has no IQ modem path. IQ link-simulation coverage remains on `main`.
 
 ## Features
 
