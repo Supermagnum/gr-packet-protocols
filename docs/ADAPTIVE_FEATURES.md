@@ -4,11 +4,12 @@ This document describes the adaptive features added to gr-packet-protocols, incl
 
 ## Overview
 
-The adaptive features system consists of three main components:
+The adaptive features system consists of these main components:
 
 1. **Link Quality Monitor**: Monitors SNR, BER, and frame error rate
 2. **Adaptive Rate Control**: Automatically adjusts modulation mode based on link quality
 3. **Modulation Negotiation**: Handles negotiation of modulation modes between stations
+4. **Adaptive Modulator / Adaptive Demodulator**: Transmit and receive IQ path. Each mode uses its own baud. 8FSK and 16FSK are true M-FSK. The demodulator measures SNR from received IQ.
 
 ## Integration with GNU Radio Blocks
 
@@ -18,7 +19,7 @@ The link quality monitor integrates with existing GNU Radio blocks:
 
 #### SNR Estimation
 
-Use GNU Radio's `probe_mpsk_snr_est_c` block to estimate SNR:
+The recommended receive path uses `adaptive_demodulator`, which measures SNR from the received IQ. A flowgraph can also use GNU Radio's `probe_mpsk_snr_est_c` block:
 
 ```python
 from gnuradio import digital
@@ -148,15 +149,9 @@ gfsk_mod = digital.gfsk_mod(
     bt=0.35
 )
 
-# For M-FSK (4FSK, 8FSK, 16FSK), use CPM modulator
-from gnuradio.analog import cpm
-cpm_mod = cpm.cpmmod_bc(
-    type=cpm.CPM_LREC,  # or CPM_LRC, CPM_LSRC
-    h=0.5,              # Modulation index
-    samples_per_sym=2,
-    L=4,                # Pulse length
-    beta=0.3            # Rolloff factor
-)
+# 8FSK and 16FSK in adaptive_modulator are true M-FSK tone sets.
+# Do not substitute a 4FSK CPM modulator for those modes.
+# Prefer packet_protocols.adaptive_modulator, which assigns each mode its own baud.
 ```
 
 #### For PSK Modulation
@@ -331,6 +326,8 @@ negotiator.set_auto_negotiation_enabled(
 # Now when rate_control changes mode, negotiation is automatically triggered
 ```
 
+The transmitter stays on the negotiated mode until the peer acknowledges a change. Incoming QUALITY_FB, NEG_ACK, and MODE_CHANGE frames update both ends. Quality feedback does not leave the local engine on a mode that has not been negotiated.
+
 ### Quality Feedback
 
 Send quality feedback to remote stations:
@@ -442,9 +439,11 @@ Each modulation mode has default thresholds:
 
 ### Hysteresis
 
-Hysteresis prevents rapid mode switching. The default is 2.0 dB, meaning:
-- Switch to higher rate: SNR must exceed max threshold + 2.0 dB
-- Switch to lower rate: SNR must fall below min threshold - 2.0 dB
+Hysteresis prevents rapid mode switching. The default is 2.0 dB:
+- Switch to higher rate: SNR must exceed the current mode `snr_max` plus hysteresis, and BER and quality must still meet the current mode
+- Switch to lower rate: SNR must fall below the current mode `snr_min` minus hysteresis, or BER or quality must fail the current mode
+
+`recommend_mode()` selects the highest-rate mode whose `snr_min` and BER limits are met. `snr_max` is the SNR at which a still-higher mode becomes usable. It does not disqualify the current mode and does not force a fall back to 2FSK when SNR is above that ceiling. `recommend_mode_among()` keeps the choice inside an allowed mode list.
 
 ## Future Enhancements
 

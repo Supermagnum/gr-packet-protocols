@@ -24,7 +24,7 @@ ctest --output-on-failure
 - **`PYTHONPATH`** must expose the CMake-populated `test_modules/` tree (in-repo Python QA plus shim layout generated beside the build).
 - **`LD_LIBRARY_PATH`** must prefer **`build/lib`** so `packet_protocols_python*.so` loads **`libgnuradio-packet_protocols`** built from the same commit as the bindings (avoids undefined-symbol failures against an older system-installed module).
 
-Registered Python QA (from `python/packet_protocols/CMakeLists.txt`) includes encoder/decoder round-trips, `qa_rs_fec_codec.py`, `qa_rs_cpp_golden_match.py` (invokes `test_rs_golden_vectors`), `qa_packet_iq_chain.py`, and related blocks.
+Registered Python QA (from `python/packet_protocols/CMakeLists.txt`) includes encoder/decoder round-trips, `qa_rs_fec_codec.py`, `qa_rs_cpp_golden_match.py` (invokes `test_rs_golden_vectors`), `qa_packet_iq_chain.py`, `qa_modulation_negotiation.py`, `qa_adaptive_modem.py`, and related blocks.
 
 CTest also registers **`packet_protocols_rs_single_symbol_flip`** when `lib/test_rs_single_symbol_flip.cc` is built as **`test_rs_single_symbol_flip`** (see `lib/CMakeLists.txt`).
 
@@ -101,7 +101,7 @@ Configure-stage **`cmake/gr_python_matches_headers.py`** compares **`gnuradio4::
 - **`GR_ADD_TEST`**: **`CMake`** **`file(WRITE …)`** test wrappers **do not** expand **`$<TARGET_FILE:…>`**; **`qa_rs_cpp_golden_match`** discovers **`test_rs_golden_vectors`** relative to **`test_modules`** (see **`qa_rs_cpp_golden_match.py`**).
 - **Pybind class bases**: duplicate **`gr::block`** entries in **`py::class_<>`** hierarchies trigger **`duplicate base class block`** at import time.
 - **`qa_packet_iq_chain.py`**: a missing 20 dB payload is a failure. The test no longer skips when the GFSK chain emits no decoded bytes.
-- **`qa_il2p_encoder.py`**: do not assert raw sync octets after **`numpy.packbits`** on the stuffed bit stream; only the opening flag and preamble checks are aligned with the encoder bit order.
+- **`qa_il2p_encoder.py`**: published IL2P is unframed. The encoder emits a `0x55` preamble and `0xF15E48` sync as unpacked bits. After `numpy.packbits`, those opening octets can be asserted directly. IL2P does not use HDLC flags or bit stuffing.
 - **GNU Radio 4**: headers require **`<print>`** / matching **C++23** standard library (use **GCC 14+** if **`g++`** is too old).
 - **`ctest -R`** filters must match how tests were registered; an empty or mismatched filter reports **no tests**.
 
@@ -121,14 +121,14 @@ Configure-stage **`cmake/gr_python_matches_headers.py`** compares **`gnuradio4::
 - **`lib/test_rs_golden_vectors`**: passed (encode→decode round-trip and SHA over emitted codewords for all **`k`** in the FX.25 / IL2P union).
 - **`lib/test_rs_single_symbol_flip`**: passed (data-region and parity-region single-byte flips within **`t`**).
 - **`qa_rs_cpp_golden_match.py`**: passed after the **`RS_GOLDEN_SHA256`** update (**`PYTHONPATH`** / **`LD_LIBRARY_PATH`** set per §1.1 relative to **`build-full-main/`**).
-- **Python QA scheduler / HDLC (`qa_ax25_encoder` hang, FX.25, IL2P)**: **`gr::sync_block`** assumes a **1:1** byte schedule, but these blocks emit or consume **one bit per char sample** while handling multi-byte frames. That mismatch could stall **`tb.run()`** indefinitely or emit truncated streams. **`ax25_encoder` / `ax25_decoder`**, **FX.25**, and **IL2P** now use **`gr::block`** with **`forecast` / `general_work`** and bit or byte queues where needed. HDLC rules match **AX.25**: **raw MSB-first `0x7E` opening and closing delimiters**, **bit-stuffed interior only** (the **FX.25** encoder had been stuffing the closing flag, which broke end-of-frame detection and RS round-trip). **IL2P** frames are wrapped the same way on transmit; **IL2P** decode uses the shared **`STATE_DATA`** unstuff path, **`FEC` at octet index 4** (after the **`F1 5E 48`** sync), and payload extraction after **19** octets (preamble + sync + FEC + dest/src addresses).
+- **Python QA scheduler / HDLC (`qa_ax25_encoder` hang, FX.25, IL2P)**: **`gr::sync_block`** assumes a **1:1** byte schedule, but these blocks emit or consume **one bit per char sample** while handling multi-byte frames. That mismatch could stall **`tb.run()`** indefinitely or emit truncated streams. **`ax25_encoder` / `ax25_decoder`**, **FX.25**, and **IL2P** use **`gr::block`** with **`forecast` / `general_work`** and bit or byte queues where needed. AX.25 HDLC rules remain **raw MSB-first `0x7E` opening and closing delimiters** with a **bit-stuffed interior**. The May 2026 note that IL2P was HDLC-wrapped is historical. Current IL2P uses the published unframed format: `0x55` preamble, `0xF15E48` sync, scrambled FEC-protected header, and scrambled payload with unscrambled parity. Current FX.25 uses the published 64-bit correlation tag and an RS codeblock that contains the unmodified AX.25 frame. The decoder corrects Reed-Solomon first, then checks the AX.25 FCS.
 - **Full **`ctest`** on **`main`** in **`build-full-main/`** with §1.1 **`PYTHONPATH`** / **`LD_LIBRARY_PATH`**: **13 / 13** passed (2026-05-12).
 
 ---
 
 ## 6. Re-run checklist before release
 
-- [x] **`main`**: Full **`ctest`** after clean configure with matching GR 3.10 Python + **`reedsolo`** optional (see §1.1; **`reedsolo`** remains optional). §5 records **`build-full-main/`** **13 / 13** after fixing **`sync_block`** scheduling and HDLC framing for AX.25 / FX.25 / IL2P.
+- [x] **`main`**: Full **`ctest`** after configure with matching GNU Radio Python + **`reedsolo`** optional (see §1.1; **`reedsolo`** remains optional). §7 records the 2026-12-23 run (**15** passed). §5 records the earlier **`build-full-main/`** **13 / 13** scheduler fix. IL2P is no longer HDLC-framed.
 - [x] **`gnuradio4`**: Full **`ctest`** against **`/opt/gnuradio4-gcc`** with **GCC 14+** (§3.2) after syncing **`detail/ReedSolomon.hpp`** (§3.2 records **13 / 13**).
 - [x] **`RS_GOLDEN_SHA256`** refreshed for the current Karn encoder output (§5).
 

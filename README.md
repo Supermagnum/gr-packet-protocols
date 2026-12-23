@@ -69,18 +69,19 @@ This is offering complete packet radio protocol support for GNU Radio applicatio
 - Compatible with standard AX.25 implementations
 
 ### FX.25 Support
-- Forward Error Correction (FEC) for AX.25 frames
+- Published FX.25 framing: 64-bit correlation tag followed by a Reed-Solomon codeblock that contains the unmodified AX.25 frame (HDLC flags and bit stuffing included)
 - Full Reed-Solomon (255,k) codec implementation with error correction
 - Multiple FEC types: RS(255,239), RS(255,223), RS(255,191), RS(255,159), RS(255,127), RS(255,95), RS(255,63), RS(255,31)
-- Interleaving support for burst error correction
-- Maintains backward compatibility with standard AX.25
+- Interleaving support for burst error correction; deinterleaving reverses the interleaver
+- Decoder corrects the Reed-Solomon block first, then checks the inner AX.25 FCS
+- Compatible with standard AX.25 receivers that ignore the FX.25 wrapper when the inner frame is intact
 
 
 ### IL2P Protocol
-- Improved Layer 2 Protocol implementation
-- Full Reed-Solomon (255,k) codec with error correction
-- Proper IL2P sync word (0xF15E48) and preamble (0x55)
-- Data scrambling for improved bit transitions and clock recovery
+- Improved Layer 2 Protocol using the published on-air format
+- Preamble `0x55`, sync word `0xF15E48`, FEC-protected 13-byte header, multiplicative scrambler `x^9+x^4+1`
+- Full Reed-Solomon payload blocks with error correction; parity is transmitted unscrambled
+- No HDLC flags and no bit stuffing
 - FEC types: RS(255,223), RS(255,239), RS(255,247)
 - Enhanced reliability over noisy channels
 - Modern replacement for AX.25 (not backward compatible)
@@ -183,7 +184,8 @@ The module provides blocks in the "Packet Protocols" category:
 - **Link Quality Monitor**: Monitors SNR, BER, and frame error rate
 - **Adaptive Rate Control**: Automatically adjusts modulation mode based on link quality
 - **Modulation Negotiation**: Handles modulation mode negotiation between stations
-- **Adaptive Modulator**: Python hierarchical block that switches between modulation modes automatically
+- **Adaptive Modulator**: Python hierarchical block that switches between modulation modes automatically. Each mode uses its own baud rate. 8FSK and 16FSK are true M-FSK tone sets.
+- **Adaptive Demodulator**: Python hierarchical block that recovers bits and measures SNR from the received IQ stream
 - **Modulation Switch**: Switches between multiple modulation inputs (uses GNU Radio's selector block in GRC)
 
 ### Python API
@@ -514,7 +516,7 @@ data_rate = rate_control.get_data_rate()  # bits per second
 
 ### Modulation Negotiation
 
-Negotiate modulation modes between stations:
+Negotiate modulation modes between stations. Quality feedback, NEG_ACK, and MODE_CHANGE update both ends. The transmitter stays on the negotiated mode until the peer acknowledges a change. `recommend_mode_among()` keeps quality-feedback choices inside the supported mode list.
 
 ```python
 from gnuradio import packet_protocols
@@ -639,11 +641,14 @@ The adaptive system will automatically upgrade to higher speeds (up to 100 kbps 
 
 The adaptive features integrate with existing GNU Radio modulation blocks. The system includes:
 
-- **`adaptive_modulator` block**: Python hierarchical block that automatically switches between modulation modes
+- **`adaptive_modulator` block**: Python hierarchical block that automatically switches between modulation modes. All modes share one sample rate. Each mode uses its own samples-per-symbol so a mode change also changes the baud rate. 8FSK and 16FSK are true M-FSK. Linear modes send a training prefix and periodic pilots.
+- **`adaptive_demodulator` block**: Python hierarchical block that recovers bits and measures SNR from received IQ. Gardner timing and pilot-aided gain tracking recover non-differential PSK and QAM when the carrier starts away from zero phase.
 - **`modulation_switch` block**: Helper block for programmatic use with adaptive_rate_control (uses GNU Radio's selector in GRC)
 - **Complete integration examples**: Working flowgraphs with all components connected
 - **Step-by-step guides**: Detailed documentation for hooking everything up
-- **GNU Radio Companion blocks**: All blocks are available in GRC with full parameter configuration
+- **GNU Radio Companion blocks**: Protocol and control blocks are available in GRC. `adaptive_demodulator` is imported from Python.
+
+Give 12.5 kbaud QAM enough samples per symbol. At 48 kHz a QAM256 FX.25 stream is not recoverable. 150 kHz gives every non-tier-4 mode an integer samples/symbol.
 
 **Documentation:**
 - **[GRC Blocks Guide](docs/GRC_BLOCKS.md)** - Complete list of all GNU Radio Companion blocks
@@ -656,10 +661,11 @@ The adaptive features integrate with existing GNU Radio modulation blocks. The s
 **Examples:**
 - **[Adaptive Modulation Example](examples/adaptive_modulation_example.py)** - Complete working example with all components
 
-The system integrates with:
-- GNU Radio's `probe_mpsk_snr_est_c` for SNR estimation
-- GNU Radio's FSK, PSK, and QAM modulation blocks
+The adaptive modem uses:
+- `adaptive_demodulator` for bit recovery and SNR measured from the received IQ
+- Per-mode baud rates inside `adaptive_modulator` (Tier 1 FSK at 1200 baud, Tier 2/3 linear modes at 12500 baud, legacy modes at their own baud)
 - Custom `modulation_switch` block for automatic mode switching
+- Optional GNU Radio estimators such as `probe_mpsk_snr_est_c` when a flowgraph measures SNR outside the adaptive demodulator
 
 ## Protocol Details
 
@@ -675,22 +681,23 @@ The system integrates with:
 - Built-in PTT (Push To Talk) control via serial port DTR/RTS lines
 
 ### FX.25
-- Extends AX.25 with forward error correction
-- Full Reed-Solomon (255,k) codec implementation (not stubs)
-- Multiple Reed-Solomon code options matching FX.25 specification
-- Interleaving for burst error protection
+- Published FX.25 on-air format: 64-bit Gold-code correlation tag, then a Reed-Solomon codeblock containing the unmodified AX.25 frame
+- The correlation tag is outside the FEC block
+- Full Reed-Solomon (255,k) codec implementation
+- Multiple Reed-Solomon code options matching the FX.25 specification
+- Interleaving for burst error protection; deinterleaving is reversible
+- Decoder applies Reed-Solomon correction before the AX.25 FCS check
 - Error correction capability up to (n-k)/2 errors per codeword
-- Backward compatible with standard AX.25
-
+- Reed-Solomon codec objects are cached and owned by the encoder and decoder
 
 ### IL2P
-- Modern packet radio protocol (not backward compatible with AX.25)
-- Full Reed-Solomon (255,k) codec with error correction
-- Proper IL2P frame structure with sync word and preamble
-- Data scrambling for improved transmission characteristics
-- Enhanced error correction capabilities
-- Improved performance over noisy channels
-- Designed as modern AX.25 replacement
+- Published IL2P on-air format (not backward compatible with AX.25)
+- Unscrambled `0x55` preamble and `0xF15E48` sync
+- 13-byte header with Reed-Solomon parity
+- Multiplicative scrambler `x^9+x^4+1`, reset per block
+- Payload scrambled, then Reed-Solomon encoded; parity transmitted unscrambled
+- No HDLC flags or bit stuffing
+- Full Reed-Solomon codec with error correction
 
 ## Contributing
 
@@ -735,10 +742,13 @@ cd security/scapy_tests
 
 Post-fix **`ctest`** results, IQ-chain checks, and link-budget graphs are published in
 **[docs/test-results/](docs/test-results/README.md)**. Full **`ctest`** workflows for this tree
-(GNU Radio **3.10** top-level CMake on **`main`**, and **GNU Radio 4** under **`gnuradio4/`**)
+(GNU Radio **3.10** top-level CMake on **`main`**, and **GNU Radio 4** on branch **`gnuradio4`**)
 are documented in **[test-results.md](test-results.md)**. That file lists the required
 **`PYTHONPATH`** / **`LD_LIBRARY_PATH`** settings for Python QA, Boost.UT FetchContent for GR4,
-compiler/toolchain pitfalls, and recorded verification passes.
+compiler/toolchain pitfalls, and recorded verification passes. Numerical link-budget and adaptation
+tables are in **[simulations/link_budget/RESULTS.md](simulations/link_budget/RESULTS.md)**.
+Adaptation pass criteria in that file are not met by every sweep. Dual-hop decode and a P.1853
+rain time series were not run.
 
 Contributor and agent handoff (branch boundaries, completed scope, known limits): **[HANDOFF.md](HANDOFF.md)**.
 
@@ -761,7 +771,7 @@ sudo make uninstall
 sudo ldconfig
 ```
 
-This will remove all installed files. If you don't have the build directory, see the [Installation Guide](docs/installation.md) for manual removal instructions.
+This will remove all installed files. If the build directory is missing, remove the installed `packet_protocols` libraries, Python packages, GRC YAML files, and headers from the GNU Radio prefix used at install time.
 
 ## Changelog
 

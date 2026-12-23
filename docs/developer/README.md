@@ -7,16 +7,12 @@ At this stage the codebase is **correct**, **tested**, and **documented**. The n
 ## Documentation Structure
 
 ### Core Documentation
-- **[Coding Standards](coding-standards.md)**: GNU Radio coding guidelines and best practices
-- **[Testing Framework](testing.md)**: Comprehensive testing documentation
-- **[Build System](build-system.md)**: CMake build system documentation
-- **[Contributing](contributing.md)**: Contribution guidelines and workflow
+- **[Testing Framework](testing.md)**: CTest layout and how to run QA
+- **[test-results.md](../../test-results.md)**: Runbooks and recorded verification
+- **[docs/test-results/README.md](../test-results/README.md)**: Published graphs and post-fix results
+- **[HANDOFF.md](../../HANDOFF.md)**: Branch boundaries and protocol notes
 
-### Technical Documentation
-- **[Architecture](architecture.md)**: System architecture and design
-- **[API Design](api-design.md)**: API design principles and patterns
-- **[Performance](performance.md)**: Performance optimization guidelines
-- **[Security](security.md)**: Security considerations and best practices
+The files `coding-standards.md`, `build-system.md`, `contributing.md`, `architecture.md`, `api-design.md`, `performance.md`, and `security.md` are not present in this directory.
 
 ## Quick Start for Developers
 
@@ -54,6 +50,8 @@ cmake ..
 make -j$(nproc)
 
 # Run tests
+export PYTHONPATH="$(pwd)/test_modules${PYTHONPATH:+:$PYTHONPATH}"
+export LD_LIBRARY_PATH="$(pwd)/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 ctest --output-on-failure
 
 # Generate documentation
@@ -116,17 +114,11 @@ cd ../docs
 
 ### Test Execution
 ```bash
-# Run all tests
+# Run all tests from the build directory with PYTHONPATH and LD_LIBRARY_PATH set.
+# See testing.md and ../../test-results.md.
 ctest --output-on-failure
 
-# Run specific test categories
-ctest -R unit
-ctest -R integration
-ctest -R performance
-
-# Run Python tests
-python -m pytest tests/unit/
-python -m pytest tests/integration/
+# Python QA is registered with CTest. See testing.md.
 ```
 
 ## Build System

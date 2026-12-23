@@ -47,7 +47,7 @@ This document lists all available blocks in GNU Radio Companion for gr-packet-pr
 - **ID**: `packet_protocols_fx25_encoder`
 - **Category**: `[Packet Protocols]`
 - **Input**: Byte stream
-- **Output**: Byte stream (FX.25 encoded with FEC)
+- **Output**: Byte stream, one unpacked bit per byte (published FX.25: 64-bit correlation tag plus Reed-Solomon codeblock containing the AX.25 frame)
 - **Parameters**:
   - FEC Type (int, default: 2)
   - Interleaver Depth (int, default: 1)
@@ -56,15 +56,16 @@ This document lists all available blocks in GNU Radio Companion for gr-packet-pr
 ### FX.25 Decoder
 - **ID**: `packet_protocols_fx25_decoder`
 - **Category**: `[Packet Protocols]`
-- **Input**: Byte stream (FX.25 encoded)
-- **Output**: Byte stream (decoded)
+- **Input**: Byte stream, one unpacked bit per byte (FX.25 encoded)
+- **Output**: Byte stream (decoded payload)
 - **Parameters**: None
+- **Description**: Hunts the 64-bit correlation tag, deinterleaves, corrects the Reed-Solomon codeblock, then checks the inner AX.25 FCS.
 
 ### IL2P Encoder
 - **ID**: `packet_protocols_il2p_encoder`
 - **Category**: `[Packet Protocols]`
 - **Input**: Byte stream
-- **Output**: Byte stream (IL2P encoded)
+- **Output**: Byte stream, one unpacked bit per byte (published IL2P: `0x55` preamble, `0xF15E48` sync, scrambled header and payload; no HDLC)
 - **Parameters**:
   - Destination Callsign (string)
   - Destination SSID (string)
@@ -76,9 +77,10 @@ This document lists all available blocks in GNU Radio Companion for gr-packet-pr
 ### IL2P Decoder
 - **ID**: `packet_protocols_il2p_decoder`
 - **Category**: `[Packet Protocols]`
-- **Input**: Byte stream (IL2P encoded)
+- **Input**: Byte stream, one unpacked bit per byte (IL2P encoded)
 - **Output**: Byte stream (decoded)
 - **Parameters**: None
+- **Description**: Recovers the published IL2P frame, descrambles with `x^9+x^4+1`, and corrects Reed-Solomon payload blocks. Does not hunt HDLC flags.
 
 ## Adaptive Features Blocks
 
@@ -133,14 +135,22 @@ This document lists all available blocks in GNU Radio Companion for gr-packet-pr
 ### Adaptive Modulator
 - **ID**: `packet_protocols_adaptive_modulator`
 - **Category**: `[Packet Protocols]`
-- **Input**: Byte stream
+- **Input**: Byte stream, one unpacked bit per byte
 - **Output**: Complex stream
 - **Parameters**:
   - Initial Modulation Mode (enum, default: MODE_2FSK - Bell 202 / AX.25)
   - Samples per Symbol (int, default: 2)
   - Enable Adaptation (bool, default: True)
   - Hysteresis (dB) (float, default: 2.0)
-- **Description**: Python hierarchical block that automatically switches between modulation modes. This is the recommended block for GRC flowgraphs.
+  - Enable Tier 4 (bool, default: False)
+- **Description**: Python hierarchical block that automatically switches between modulation modes. Each mode uses its own baud rate from a shared sample rate (default 300000 Hz in Python; GRC currently passes the YAML parameters listed above). 8FSK and 16FSK are true M-FSK. This is the recommended transmit block for GRC flowgraphs.
+
+### Adaptive Demodulator
+- **Import**: `from gnuradio import packet_protocols` then `packet_protocols.adaptive_demodulator`
+- **Input**: Complex stream
+- **Output**: Byte stream (unpacked bits)
+- **Parameters**: rate control object from the matching `adaptive_modulator`, sample rate, optional Tier 4 enable
+- **Description**: Recovers bits and measures SNR from the received IQ. There is no GRC YAML for this block. Use it from Python together with `adaptive_modulator`.
 
 ### Modulation Switch
 - **ID**: `packet_protocols_modulation_switch`

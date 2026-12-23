@@ -190,6 +190,7 @@ class adaptive_speed_flowgraph(gr.top_block):
             while True:
                 time.sleep(1.0)  # Update every second
 
+                # Measured SNR from the quality monitor. Skip until a measurement exists.
                 snr_db = self.quality_monitor.get_snr()
                 if snr_db == 0.0:
                     continue

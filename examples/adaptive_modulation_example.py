@@ -136,6 +136,8 @@ class top_block(gr.top_block, Qt.QWidget):
             L=4,
             beta=0.3
         )
+        # This older layout uses a CPM block on the 8FSK switch input.
+        # adaptive_modulator implements true 8FSK tones; prefer that block for M-FSK.
         self.mod_8fsk = cpm.cpmmod_bc(
             type=cpm.CPM_LREC,
             h=0.5,
@@ -215,7 +217,7 @@ class top_block(gr.top_block, Qt.QWidget):
         # Setup mode update messages for modulation switch
         self._setup_mode_updates()
 
-        # Simulate quality updates (in real application, this would come from SNR estimator)
+        # Apply measured SNR from the quality monitor. Skip updates until SNR is available.
         self._setup_quality_updates()
 
     def _setup_mode_updates(self):
@@ -225,7 +227,7 @@ class top_block(gr.top_block, Qt.QWidget):
     def _setup_quality_updates(self):
         """Setup periodic quality updates to trigger mode adaptation"""
         def update_quality():
-            # Simulate varying SNR
+            # Use measured SNR from the quality monitor. Do not invent SNR.
             while True:
                 time.sleep(1.0)  # Update every second
                 snr_db = self.packet_protocols_link_quality_monitor_0.get_snr()

@@ -2,6 +2,23 @@
 
 This is a quick reference for setting up adaptive modulation. For detailed information, see [COMPLETE_INTEGRATION_GUIDE.md](COMPLETE_INTEGRATION_GUIDE.md).
 
+## Recommended path
+
+Use `adaptive_modulator` on transmit and `adaptive_demodulator` on receive. Both blocks share the rate controller. Each mode uses its own baud. 8FSK and 16FSK are true M-FSK. The demodulator measures SNR from received IQ.
+
+```python
+from gnuradio import packet_protocols
+mod = packet_protocols.adaptive_modulator(
+    initial_mode=packet_protocols.modulation_mode_t.MODE_2FSK,
+    sample_rate=150000,
+)
+demod = packet_protocols.adaptive_demodulator(mod.get_rate_control(), sample_rate=150000)
+```
+
+Give 12.5 kbaud QAM enough samples per symbol. At 48 kHz a QAM256 FX.25 stream is not recoverable. 150 kHz gives every non-tier-4 mode an integer samples/symbol.
+
+The remainder of this file shows a manual multi-modulator layout. That layout does not assign per-mode baud and must not treat CPM 4FSK as 8FSK.
+
 ## Minimal Example
 
 ```python

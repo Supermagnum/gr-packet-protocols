@@ -7,8 +7,11 @@ This guide provides step-by-step instructions for integrating the adaptive modul
 The adaptive modulation system consists of:
 1. **Link Quality Monitor** - Monitors SNR, BER, and frame error rate
 2. **Adaptive Rate Control** - Automatically selects optimal modulation mode
-3. **Modulation Blocks** - Actual GNU Radio modulation blocks (FSK, PSK, QAM)
-4. **Selector Block** - Switches between modulation paths
+3. **Adaptive Modulator / Adaptive Demodulator** - Recommended IQ path. Each mode uses its own baud. 8FSK and 16FSK are true M-FSK. The demodulator measures SNR from received IQ.
+4. **Modulation Blocks** - Optional manual GNU Radio modulation blocks (FSK, PSK, QAM)
+5. **Selector Block** - Switches between manual modulation paths
+
+Prefer `packet_protocols.adaptive_modulator` and `packet_protocols.adaptive_demodulator`. Pass the same `sample_rate` to both. 150 kHz gives every non-tier-4 mode an integer samples/symbol. At 48 kHz, 12.5 kbaud QAM256 is not recoverable.
 
 ## Step-by-Step Integration
 
@@ -64,7 +67,8 @@ mod_4fsk = cpm.cpmmod_bc(
     beta=0.3
 )
 
-# 8FSK - Higher rate
+# Manual 4FSK CPM example. adaptive_modulator implements true 8FSK and 16FSK.
+# Do not reuse this 4FSK CPM block as 8FSK.
 mod_8fsk = cpm.cpmmod_bc(
     type=cpm.CPM_LREC,
     h=0.5,
@@ -153,7 +157,11 @@ self.connect((mod_switch, 0), sink)
 
 You need to feed quality metrics to the system. There are several approaches:
 
-#### Option A: Use GNU Radio SNR Estimator
+#### Option A: Use adaptive_demodulator SNR
+
+`adaptive_demodulator` measures SNR from received IQ and can feed `link_quality_monitor.update_snr()`.
+
+#### Option B: Use GNU Radio SNR Estimator
 
 ```python
 from gnuradio import digital
@@ -178,7 +186,7 @@ snr_estimator.msg_connect(snr_estimator, "snr", self, pmt.intern("snr_update"))
 self.msg_connect(self, pmt.intern("snr_update"), handle_snr)
 ```
 
-#### Option B: Manual Quality Updates
+#### Option C: Manual Quality Updates
 
 ```python
 import threading

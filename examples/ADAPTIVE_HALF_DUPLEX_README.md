@@ -10,15 +10,15 @@ This example demonstrates a half-duplex adaptive modulation system with TX/RX sw
 ## Features
 
 ### 1. Link Quality Monitor Block
-- **TX Path**: Monitors quality of transmitted data
 - **RX Path**: Monitors quality of received data (SNR, BER, FER)
 - Tracks SNR, BER, and frame error rate with exponential smoothing
 - Quality updates only occur in RX mode
+- SNR is taken from the receive estimator, not from a random source
 
 ### 2. Adaptive Rate Control Block
 - Automatically selects optimal modulation mode based on link quality
 - Uses hysteresis to prevent rapid mode switching
-- Supports 9 modulation modes (2FSK through 64-QAM)
+- Supports the adaptive_rate_control mode list, including Tier 1 FSK, 12.5 kbaud PSK/QAM, legacy modes, and optional Tier 4 SOQPSK
 - Mode selection based on RX quality measurements
 
 ### 3. Modulation Negotiation Block

@@ -58,7 +58,12 @@ class adaptive_flowgraph(gr.top_block):
             initial_mode=packet_protocols.modulation_mode_t.MODE_2FSK,  # Default: Bell 202 / AX.25
             samples_per_symbol=2,
             enable_adaptation=True,
-            hysteresis_db=2.0
+            hysteresis_db=2.0,
+            sample_rate=150000,
+        )
+        self.adaptive_demod = packet_protocols.adaptive_demodulator(
+            self.adaptive_mod.get_rate_control(),
+            sample_rate=150000,
         )
         
         # Get rate control from adaptive modulator
@@ -86,12 +91,12 @@ class adaptive_flowgraph(gr.top_block):
             while True:
                 time.sleep(1.0)  # Update every second
                 
-                # Get quality metrics (in real system, these come from SNR estimator, etc.)
-                # For now, simulate with varying values
-                import random
-                snr_db = 10.0 + random.uniform(-5, 10)  # SNR between 5-20 dB
-                ber = max(0.0, min(0.01, 0.001 * (20 - snr_db) / 10))
-                quality_score = min(1.0, max(0.0, (snr_db - 5) / 20))
+                # Use measured SNR from the receive path. Do not invent SNR.
+                snr_db = self.quality_monitor.get_snr()
+                if snr_db == 0.0:
+                    continue
+                ber = self.quality_monitor.get_ber()
+                quality_score = self.quality_monitor.get_quality_score()
                 
                 # Update link quality monitor
                 self.quality_monitor.update_snr(snr_db)
@@ -219,11 +224,12 @@ class adaptive_flowgraph_manual(gr.top_block):
             while True:
                 time.sleep(1.0)  # Update every second
                 
-                # Get quality metrics (in real system, these come from SNR estimator, etc.)
-                import random
-                snr_db = 10.0 + random.uniform(-5, 10)  # SNR between 5-20 dB
-                ber = max(0.0, min(0.01, 0.001 * (20 - snr_db) / 10))
-                quality_score = min(1.0, max(0.0, (snr_db - 5) / 20))
+                # Use measured SNR from the receive path. Do not invent SNR.
+                snr_db = self.quality_monitor.get_snr()
+                if snr_db == 0.0:
+                    continue
+                ber = self.quality_monitor.get_ber()
+                quality_score = self.quality_monitor.get_quality_score()
                 
                 # Update link quality monitor
                 self.quality_monitor.update_snr(snr_db)

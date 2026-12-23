@@ -28,6 +28,9 @@ class adaptive_half_duplex_flowgraph(gr.top_block):
     Half-duplex adaptive modulation system with TX/RX switching:
     - TX Mode: Source -> Encoder -> Link Quality Monitor -> Adaptive Modulator -> Radio
     - RX Mode: Radio -> Demodulator -> Decoder -> Link Quality Monitor
+    - SNR is measured on the receive path. This example still uses a 2FSK demodulator
+      and GNU Radio probe_mpsk_snr_est_c. adaptive_demodulator is the current
+      multi-mode receive block and measures SNR from IQ.
     - PTT Control: Switches between TX and RX modes
     - Adaptive Rate Control: Automatically selects modulation mode
     - Modulation Negotiation: Coordinates mode changes between stations

@@ -40,10 +40,11 @@ rate_control.update_quality(
 )
 
 # The block will automatically switch modes if:
-# - SNR exceeds threshold + hysteresis (switch to higher rate)
-# - SNR falls below threshold - hysteresis (switch to lower rate)
+# - SNR exceeds current snr_max + hysteresis (consider a higher rate)
+# - SNR falls below current snr_min - hysteresis (consider a lower rate)
 # - BER exceeds maximum for current mode
 # - Quality score falls below minimum
+# recommend_mode() does not treat snr_max as a ceiling that forces 2FSK.
 ```
 
 ### Mode Recommendations

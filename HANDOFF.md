@@ -23,7 +23,7 @@ Do not mix APIs between branches.
 - `recommend_mode_among()` keeps the choice inside the modes allowed on the link.
 - `modulation_negotiation` uses a recursive mutex. Quality feedback, NEG_ACK, and MODE_CHANGE update both ends. The transmitter stays on the negotiated mode until the peer acknowledges a change.
 - `adaptive_modulator` gives each mode its own baud. 8FSK and 16FSK are true M-FSK.
-- `adaptive_demodulator` recovers bits and measures SNR from the received IQ.
+- `adaptive_demodulator` recovers bits and measures SNR from the received IQ. There is no GRC YAML for this block; import it from Python.
 - Linear modes send a training prefix and periodic pilots. Gardner timing and pilot-aided gain tracking recover non-differential PSK and QAM when the carrier starts away from zero phase.
 - Adaptive examples use measured SNR rather than a random SNR source.
 - 12.5 kbaud QAM needs enough samples per symbol. At 48 kHz a QAM256 FX.25 stream is not recoverable. 150 kHz gives every non-tier-4 mode an integer samples/symbol.

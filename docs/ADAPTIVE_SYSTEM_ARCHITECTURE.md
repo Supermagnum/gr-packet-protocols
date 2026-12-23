@@ -16,7 +16,7 @@ The adaptive modulation system has **two levels of operation**:
 **Purpose**: Monitors channel quality metrics at the local station.
 
 **How it works**:
-- Receives SNR measurements from GNU Radio blocks (e.g., `probe_mpsk_snr_est_c`)
+- Receives SNR measurements from `adaptive_demodulator` (preferred) or from GNU Radio blocks such as `probe_mpsk_snr_est_c`
 - Receives BER measurements from error detection blocks
 - Tracks frame error rate (FER) by counting successful/failed frames
 - Calculates a composite quality score (0.0-1.0)
@@ -57,9 +57,9 @@ quality_monitor.get_quality_score() → rate_control.update_quality(snr, ber, qu
 ```
 
 **Decision Logic**:
-1. If SNR > (current_mode_max + hysteresis) AND BER < threshold → Try higher rate mode
-2. If SNR < (current_mode_min - hysteresis) OR BER > threshold → Switch to lower rate mode
-3. Select highest-rate mode that meets all thresholds
+1. If SNR > (current_mode `snr_max` + hysteresis) AND BER < threshold → Try a higher rate mode
+2. If SNR < (current_mode `snr_min` - hysteresis) OR BER > threshold → Switch to a lower rate mode
+3. `recommend_mode()` selects the highest-rate mode whose `snr_min` and BER limits are met. `snr_max` does not disqualify a mode and does not force a fall back to 2FSK.
 
 **Example**:
 - Current mode: 4FSK (requires 8-20 dB SNR)
@@ -199,8 +199,8 @@ Station A: [Receives response via message port]
 2. Station A sends negotiation request to Station B
 3. Station B checks if it supports MODE_8FSK
 4. Station B responds with acceptance
-5. Both stations switch to MODE_8FSK simultaneously
-6. Stations periodically exchange quality feedback
+5. The initiator stays on the previous negotiated mode until NEG_ACK or MODE_CHANGE arrives, then both stations use the agreed mode
+6. Stations periodically exchange quality feedback. QUALITY_FB may recommend a new mode, but the transmitter remains on the negotiated mode until that change is negotiated.
 
 **Advantage**: Both stations use the same mode, ensuring compatibility.
 
@@ -209,7 +209,7 @@ Station A: [Receives response via message port]
 ### How SNR is Measured
 
 **At the receiving station**:
-1. GNU Radio's `probe_mpsk_snr_est_c` block estimates SNR from the received signal
+1. `adaptive_demodulator` measures SNR from the received IQ (or a GNU Radio estimator such as `probe_mpsk_snr_est_c` may supply SNR)
 2. SNR value is passed to `link_quality_monitor.update_snr(snr_db)`
 3. Link Quality Monitor applies exponential smoothing
 4. Adaptive Rate Control uses smoothed SNR for decisions
