@@ -33,6 +33,7 @@
 - [Acknowledgments](#acknowledgments)
 - [Security Testing](#security-testing)
 - [Automated testing](#automated-testing)
+- [Test results](docs/test-results/README.md)
 - [Support](#support)
 - [Uninstallation](#uninstallation)
 - [Changelog](#changelog)
@@ -732,9 +733,11 @@ cd security/scapy_tests
 
 ## Automated testing
 
-Full **`ctest`** workflows for this tree (GNU Radio **3.10** top-level CMake on **`main`**, and **GNU Radio 4**
-under **`gnuradio4/`**) are documented in **[test-results.md](test-results.md)**. That file lists the
-required **`PYTHONPATH`** / **`LD_LIBRARY_PATH`** settings for Python QA, Boost.UT FetchContent for GR4,
+Post-fix **`ctest`** results, IQ-chain checks, and link-budget graphs are published in
+**[docs/test-results/](docs/test-results/README.md)**. Full **`ctest`** workflows for this tree
+(GNU Radio **3.10** top-level CMake on **`main`**, and **GNU Radio 4** under **`gnuradio4/`**)
+are documented in **[test-results.md](test-results.md)**. That file lists the required
+**`PYTHONPATH`** / **`LD_LIBRARY_PATH`** settings for Python QA, Boost.UT FetchContent for GR4,
 compiler/toolchain pitfalls, and recorded verification passes.
 
 Contributor and agent handoff (branch boundaries, completed scope, known limits): **[HANDOFF.md](HANDOFF.md)**.
