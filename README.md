@@ -58,9 +58,9 @@ This is offering complete packet radio protocol support for GNU Radio applicatio
 
 This checkout is branch `gnuradio4`. It did not run the IQ link-budget simulation, the stepped SNR adaptation sweep, fading adaptation, 3 cm weather adaptation, lost and corrupted negotiation-frame IQ runs, or end-to-end dual-hop decode and re-encode.
 
-Those IQ runs were executed on branch `main`. Earlier Status, RESULTS.md, and docs/test-results figures recorded before the protocol, receiver, and simulation fixes were invalid and are replaced on `main`. The recorded path under test was Handheld 1 <-> Station A <-- 100 km backbone --> Station B <-> Handheld 2. Handheld-to-station and station-to-handheld budgets were identical, so each pair was run once. Results, including adaptation failures, are in the `main` copy of `simulations/link_budget/RESULTS.md`. The P.1853 rain-fade time series was not implemented.
+Those IQ runs were executed on branch `main`. Earlier Status, RESULTS.md, and docs/test-results figures recorded before the protocol, receiver, and simulation fixes were invalid and are replaced on `main`. The recorded path under test was Handheld 1 <-> Station A <-- 100 km backbone --> Station B <-> Handheld 2. Handheld-to-station and station-to-handheld budgets were identical, so each pair was run once. Fixed-mode, weather IQ, and dual-hop figures remain in the `main` copy of `simulations/link_budget/RESULTS.md`.
 
-GNU Radio 4 on this branch has no IQ modem path. IQ link-simulation coverage remains on `main`.
+After the matching handshake fix, `main` reran the 1000-frame fixed-mode and adaptation matrix, including 3 cm weather and the end-to-end path. Both ends agreed on all 32 adaptation runs. Five of those runs passed the recorded adaptation check. GNU Radio 4 on this branch has no IQ modem path, so confirmation here is the negotiation unit tests. IQ link-simulation coverage remains on `main`. The P.1853 rain-fade time series was not implemented.
 
 ## Features
 
