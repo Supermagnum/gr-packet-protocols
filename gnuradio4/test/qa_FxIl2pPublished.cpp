@@ -49,8 +49,10 @@ static suite PublishedCodec = [] {
             }
         };
 
-        auto fb = gnuradio4::packet_protocols::detail::encode_quality_feedback("B", 40.F, 0.00001F, 0.99F);
-        deliver(deliver, false, gnuradio4::packet_protocols::detail::kiss_cmd_qual_fb, std::vector<std::uint8_t>(fb));
+        for (int i = 0; i < 8; ++i) {
+            auto fb = gnuradio4::packet_protocols::detail::encode_quality_feedback("B", 40.F, 0.00001F, 0.99F);
+            deliver(deliver, false, gnuradio4::packet_protocols::detail::kiss_cmd_qual_fb, std::vector<std::uint8_t>(fb));
+        }
         expect(a_mode == ModulationMode::mode_qam256);
         expect(b_mode == ModulationMode::mode_qam256);
     };
@@ -87,8 +89,10 @@ static suite PublishedCodec = [] {
             }
         };
 
-        auto fb = gnuradio4::packet_protocols::detail::encode_quality_feedback("B", 40.F, 0.00001F, 0.99F);
-        deliver(deliver, false, gnuradio4::packet_protocols::detail::kiss_cmd_qual_fb, std::vector<std::uint8_t>(fb));
+        for (int i = 0; i < 24; ++i) {
+            auto fb = gnuradio4::packet_protocols::detail::encode_quality_feedback("B", 40.F, 0.00001F, 0.99F);
+            deliver(deliver, false, gnuradio4::packet_protocols::detail::kiss_cmd_qual_fb, std::vector<std::uint8_t>(fb));
+        }
         expect(a_mode == ModulationMode::mode_qam64_6250);
         expect(b_mode == ModulationMode::mode_qam64_6250);
         expect(a_eng.current_mode() == ModulationMode::mode_qam64_6250);
@@ -96,6 +100,50 @@ static suite PublishedCodec = [] {
         deliver(deliver, false, gnuradio4::packet_protocols::detail::kiss_cmd_qual_fb, std::vector<std::uint8_t>(high));
         expect(a_mode == ModulationMode::mode_qam64_6250);
         expect(a_eng.current_mode() == ModulationMode::mode_qam64_6250);
+    };
+
+    "corrupted negotiation frames are rejected by CRC"_test = [] {
+        using gnuradio4::packet_protocols::detail::ModulationMode;
+        auto frame = gnuradio4::packet_protocols::detail::encode_quality_feedback("B", 12.F, 0.001F, 0.6F);
+        expect(frame.size() >= 3UZ);
+        std::string rid;
+        float snr = 0.F;
+        float ber = 0.F;
+        float quality = 0.F;
+        expect(gnuradio4::packet_protocols::detail::decode_quality_feedback(
+            frame.data(), frame.size(), rid, snr, ber, quality));
+        frame[0] ^= 0xFF;
+        expect(!gnuradio4::packet_protocols::detail::decode_quality_feedback(
+            frame.data(), frame.size(), rid, snr, ber, quality));
+        ModulationMode mode = ModulationMode::mode_4fsk;
+        std::unordered_map<std::string, ModulationMode> peers;
+        int missed = 0;
+        std::vector<ModulationMode> modes{ModulationMode::mode_2fsk, ModulationMode::mode_4fsk};
+        gnuradio4::packet_protocols::detail::dispatch_negotiation_command(
+            "A", modes, mode, peers, gnuradio4::packet_protocols::detail::kiss_cmd_qual_fb,
+            frame.data(), frame.size(),
+            [](std::uint8_t, std::vector<std::uint8_t>&&) {},
+            nullptr, &missed);
+        expect(eq(missed, 1));
+        expect(mode == ModulationMode::mode_4fsk);
+    };
+
+    "three bad control frames fall back to 2FSK"_test = [] {
+        using gnuradio4::packet_protocols::detail::ModulationMode;
+        ModulationMode mode = ModulationMode::mode_qpsk;
+        std::unordered_map<std::string, ModulationMode> peers;
+        int missed = 0;
+        std::vector<ModulationMode> modes{ModulationMode::mode_2fsk, ModulationMode::mode_qpsk};
+        gnuradio4::packet_protocols::detail::AdaptiveRateEngine engine(mode, true, 2.F, false);
+        std::uint8_t bad[4] = {1, 2, 3, 4};
+        for (int i = 0; i < 3; ++i) {
+            gnuradio4::packet_protocols::detail::dispatch_negotiation_command(
+                "A", modes, mode, peers, gnuradio4::packet_protocols::detail::kiss_cmd_qual_fb,
+                bad, 4, [](std::uint8_t, std::vector<std::uint8_t>&&) {},
+                &engine, &missed);
+        }
+        expect(mode == ModulationMode::mode_2fsk);
+        expect(engine.current_mode() == ModulationMode::mode_2fsk);
     };
 
     "negotiation request carries more than eight supported modes"_test = [] {

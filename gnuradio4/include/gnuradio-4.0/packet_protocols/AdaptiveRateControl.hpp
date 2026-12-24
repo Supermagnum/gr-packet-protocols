@@ -4,6 +4,7 @@
 
 #include <gnuradio-4.0/packet_protocols/detail/AdaptiveRateEngine.hpp>
 #include <gnuradio-4.0/packet_protocols/detail/Helpers.hpp>
+#include <gnuradio-4.0/packet_protocols/detail/ModeList.hpp>
 
 #include <gnuradio-4.0/Block.hpp>
 #include <gnuradio-4.0/BlockRegistry.hpp>
@@ -16,6 +17,7 @@
 #include <cstddef>
 #include <optional>
 #include <span>
+#include <string>
 #include <vector>
 
 namespace gnuradio4::packet_protocols {
@@ -34,9 +36,10 @@ struct AdaptiveRateControl : gr::Block<AdaptiveRateControl, gr::NoTagPropagation
         true};
     gr::Annotated<float, "hysteresis_db"> hysteresis_db{2.F};
     gr::Annotated<bool, "tier4_enabled"> tier4_enabled{false};
+    gr::Annotated<std::string, "supported_modes_csv"> supported_modes_csv{std::string("")};
 
     GR_MAKE_REFLECTABLE(AdaptiveRateControl, quality_metric_in, mode_change_out, adaptation_seed_mode, adaptation_enabled, hysteresis_db,
-                         tier4_enabled);
+                         tier4_enabled, supported_modes_csv);
 
     std::optional<detail::AdaptiveRateEngine> engine{};
 
@@ -45,6 +48,9 @@ struct AdaptiveRateControl : gr::Block<AdaptiveRateControl, gr::NoTagPropagation
                        adaptation_enabled.value,
                        hysteresis_db.value,
                        tier4_enabled.value);
+        if (!supported_modes_csv.value.empty()) {
+            engine->set_supported_modes(detail::parse_csv_modes(supported_modes_csv.value));
+        }
     }
 
     [[nodiscard]] gr::work::Status processBulk() noexcept { return gr::work::Status::OK; }

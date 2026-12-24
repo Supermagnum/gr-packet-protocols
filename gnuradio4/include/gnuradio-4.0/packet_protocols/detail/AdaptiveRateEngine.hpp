@@ -25,6 +25,14 @@ class AdaptiveRateEngine final {
     float                               _hysteresis{};
     bool                                _tier4{};
     float                               _last_snr{};
+    bool                                _local_switch{true};
+    bool                                _have_avg{false};
+    float                               _avg_snr{};
+    float                               _avg_ber{};
+    float                               _avg_quality{};
+    int                                 _up_votes{};
+    ModulationMode                      _recommended{ModulationMode::mode_2fsk};
+    std::vector<ModulationMode>         _supported{};
     std::map<ModulationMode, RateThresholds> _mode_thresholds;
     std::map<ModulationMode, int>            _mode_data_rates;
 
@@ -45,6 +53,11 @@ public:
     void set_tier4_enabled(bool enabled) noexcept;
 
     void set_modulation_mode(ModulationMode mode) noexcept;
+    void set_supported_modes(const std::vector<ModulationMode>& modes) { _supported = modes; }
+    void set_local_switching_enabled(bool enabled) noexcept { _local_switch = enabled; }
+    [[nodiscard]] ModulationMode recommended_mode() const noexcept { return _recommended; }
+    [[nodiscard]] float averaged_snr_db() const noexcept { return _have_avg ? _avg_snr : _last_snr; }
+    [[nodiscard]] int data_rate_for(ModulationMode mode) const noexcept;
 
     [[nodiscard]] ModulationMode recommend_mode(float snr_db, float ber) const noexcept;
 
@@ -137,7 +150,18 @@ inline void AdaptiveRateEngine::initialize_thresholds() {
     _mode_data_rates[M::mode_soqpsk_40m] = 40000000;
 }
 
+inline int AdaptiveRateEngine::data_rate_for(ModulationMode mode) const noexcept {
+    const auto it = _mode_data_rates.find(mode);
+    if (it != _mode_data_rates.end()) {
+        return it->second;
+    }
+    return 1200;
+}
+
 inline ModulationMode AdaptiveRateEngine::recommend_mode(float snr_db, float ber) const noexcept {
+    if (!_supported.empty()) {
+        return recommend_mode_among(snr_db, ber, _supported);
+    }
     ModulationMode best_mode = ModulationMode::mode_2fsk;
     int               best_rate  = 0;
     using M                      = ModulationMode;
@@ -165,12 +189,8 @@ inline ModulationMode AdaptiveRateEngine::recommend_mode(float snr_db, float ber
 
 inline ModulationMode AdaptiveRateEngine::recommend_mode_among(
     float snr_db, float ber, const std::vector<ModulationMode>& allowed) const noexcept {
-    ModulationMode unconstrained = recommend_mode(snr_db, ber);
     if (allowed.empty()) {
-        return unconstrained;
-    }
-    if (std::find(allowed.begin(), allowed.end(), unconstrained) != allowed.end()) {
-        return unconstrained;
+        return recommend_mode(snr_db, ber);
     }
     ModulationMode best_mode = allowed.front();
     int            best_rate = -1;
@@ -207,21 +227,92 @@ inline ModulationMode AdaptiveRateEngine::recommend_mode_among(
 }
 
 inline bool AdaptiveRateEngine::update_quality(float snr_db, float ber, float quality_score) noexcept {
-    if (!_adapt) [[unlikely]] {
+    _last_snr = snr_db;
+    if (!_have_avg) {
+        _avg_snr = snr_db;
+        _avg_ber = ber;
+        _avg_quality = quality_score;
+        _have_avg = true;
+    } else {
+        _avg_snr = 0.7F * _avg_snr + 0.3F * snr_db;
+        _avg_ber = 0.7F * _avg_ber + 0.3F * ber;
+        _avg_quality = 0.7F * _avg_quality + 0.3F * quality_score;
+    }
+    std::vector<ModulationMode> allowed = _supported;
+    if (allowed.empty()) {
+        allowed = {ModulationMode::mode_2fsk, ModulationMode::mode_4fsk, ModulationMode::mode_8fsk,
+                   ModulationMode::mode_16fsk, ModulationMode::mode_bpsk, ModulationMode::mode_qpsk,
+                   ModulationMode::mode_8psk, ModulationMode::mode_qam16, ModulationMode::mode_qam64_6250,
+                   ModulationMode::mode_qam64_12500, ModulationMode::mode_qam256, ModulationMode::mode_bpsk_12500,
+                   ModulationMode::mode_qpsk_12500, ModulationMode::mode_8psk_12500, ModulationMode::mode_qam16_12500};
+    }
+    _recommended = recommend_mode_among(_avg_snr, _avg_ber, allowed);
+    if (!_adapt || !_local_switch) {
         return false;
     }
-    _last_snr = snr_db;
-    auto current_thresholds = thresholds_for(_current);
-    ModulationMode         recommended = _current;
-    if ((snr_db > (current_thresholds.snr_max_dB + _hysteresis) && ber < current_thresholds.ber_max && quality_score > current_thresholds.quality_min)) {
-        recommended = recommend_mode(snr_db, ber);
-    } else if (snr_db < (current_thresholds.snr_min_dB - _hysteresis) || ber > current_thresholds.ber_max || quality_score < (current_thresholds.quality_min - 0.2F)) {
-        recommended = recommend_mode(snr_db, ber);
+    const RateThresholds current_thresholds = thresholds_for(_current);
+    const int current_rate = data_rate_for(_current);
+    const int recommended_rate = data_rate_for(_recommended);
+    const bool must_step_down = _avg_snr < (current_thresholds.snr_min_dB - _hysteresis) ||
+                                _avg_ber > current_thresholds.ber_max ||
+                                _avg_quality < (current_thresholds.quality_min - 0.2F) ||
+                                recommended_rate < current_rate;
+    if (must_step_down) {
+        _up_votes = 0;
+        std::vector<ModulationMode> down_modes;
+        for (auto mode : allowed) {
+            if (data_rate_for(mode) < current_rate) {
+                down_modes.push_back(mode);
+            }
+        }
+        ModulationMode next = _current;
+        if (!down_modes.empty()) {
+            next = recommend_mode_among(_avg_snr, _avg_ber, down_modes);
+        }
+        if (data_rate_for(next) >= current_rate && !down_modes.empty()) {
+            next = down_modes.front();
+            int lowest = data_rate_for(next);
+            for (auto mode : down_modes) {
+                const int rate = data_rate_for(mode);
+                if (rate < lowest) {
+                    lowest = rate;
+                    next = mode;
+                }
+            }
+        }
+        if (next != _current) {
+            _last = _current;
+            _current = next;
+            return true;
+        }
+        return false;
     }
-    if (recommended != _current) {
-        _last    = _current;
-        _current = recommended;
-        return true;
+    if (recommended_rate > current_rate &&
+        _avg_snr > (current_thresholds.snr_max_dB + _hysteresis) &&
+        _avg_ber < current_thresholds.ber_max &&
+        _avg_quality > current_thresholds.quality_min) {
+        _up_votes += 1;
+        if (_up_votes >= 3) {
+            ModulationMode next = _current;
+            int next_rate = current_rate;
+            bool found = false;
+            for (auto mode : allowed) {
+                const int rate = data_rate_for(mode);
+                if (rate > current_rate && rate <= recommended_rate && (!found || rate < next_rate)) {
+                    next = mode;
+                    next_rate = rate;
+                    found = true;
+                }
+            }
+            _up_votes = 0;
+            if (found && next != _current) {
+                _last = _current;
+                _current = next;
+                return true;
+            }
+        }
+    } else {
+        _up_votes = 0;
     }
     return false;
 }

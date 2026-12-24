@@ -51,12 +51,16 @@ struct AdaptiveModulator : gr::Block<AdaptiveModulator, gr::NoTagPropagation> {
     std::optional<detail::AdaptiveRateEngine> rate_engine{};
     detail::ModulationMode                   negotiated_mode{detail::ModulationMode::mode_4fsk};
     std::unordered_map<std::string, detail::ModulationMode> negotiated_peers{};
+    int missed_control_frames{0};
 
     void start() noexcept {
         rate_engine.emplace(static_cast<detail::ModulationMode>(adaptation_seed_mode.value),
                             adaptation_enabled.value,
                             hysteresis_db.value,
                             tier4_enabled.value);
+        rate_engine->set_local_switching_enabled(false);
+        rate_engine->set_supported_modes(detail::parse_csv_modes(supported_modes_csv.value));
+        negotiated_mode = rate_engine->current_mode();
     }
 
     [[nodiscard]] gr::work::Status processBulk() noexcept { return gr::work::Status::OK; }
@@ -109,15 +113,20 @@ struct AdaptiveModulator : gr::Block<AdaptiveModulator, gr::NoTagPropagation> {
                     detail::float_from_map(m, std::string_view{"ber"}).value_or(0.F);
                 const float q =
                     detail::float_from_map(m, std::string_view{"quality"}).value_or(0.F);
-                const detail::ModulationMode before = rate_engine->current_mode();
-                const bool                     switched = rate_engine->update_quality(snr, ber, q);
-                if (!switched) {
-                    continue;
+                rate_engine->update_quality(snr, ber, q);
+                const detail::ModulationMode recommended = rate_engine->recommended_mode();
+                const std::vector<detail::ModulationMode> supported_modes =
+                    detail::parse_csv_modes(supported_modes_csv.value);
+                detail::ModulationMode proposed = recommended;
+                if (rate_engine->data_rate_for(recommended) > rate_engine->data_rate_for(negotiated_mode)) {
+                    proposed = detail::next_supported_mode_up(
+                        negotiated_mode, recommended, supported_modes, &*rate_engine);
                 }
-                const detail::ModulationMode now_mode = rate_engine->current_mode();
-                publish_mode_change_tensors(before, now_mode);
-                publish_kiss_wire(detail::kiss_cmd_mode_ch,
-                                  detail::encode_mode_change(station_identifier.value, now_mode));
+                if (proposed != negotiated_mode) {
+                    publish_kiss_wire(detail::kiss_cmd_neg_req,
+                                      detail::encode_negotiation_request(
+                                          station_identifier.value, proposed, supported_modes));
+                }
             }
             return;
         }
@@ -156,7 +165,11 @@ struct AdaptiveModulator : gr::Block<AdaptiveModulator, gr::NoTagPropagation> {
                     pay->data(),
                     pay->size(),
                     [this](std::uint8_t c, std::vector<std::uint8_t>&& pb) { publish_kiss_wire(c, std::move(pb)); },
-                    rate_engine ? &*rate_engine : nullptr);
+                    rate_engine ? &*rate_engine : nullptr,
+                    &missed_control_frames);
+                if (rate_engine.has_value() && rate_engine->current_mode() != negotiated_mode) {
+                    negotiated_mode = rate_engine->current_mode();
+                }
             }
         }
     }

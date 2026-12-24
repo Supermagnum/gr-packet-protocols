@@ -17,6 +17,7 @@ gr_packet_protocols4_add_ut(qa_KissTnc.cpp)
 gr_packet_protocols4_add_ut(qa_LinkQualityMonitor.cpp)
 gr_packet_protocols4_add_ut(qa_AdaptiveRateControl.cpp)
 gr_packet_protocols4_add_ut(qa_FxIl2pPublished.cpp)
+gr_packet_protocols4_add_ut(qa_Il2pSpecVectors.cpp)
 
 add_executable(qa_Ax25Protocol qa_Ax25Protocol.cpp)
 target_include_directories(qa_Ax25Protocol PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../include")

@@ -107,6 +107,7 @@ class ReedSolomonEncoder {
     int d_n;  // Code length (255)
     int d_k;  // Data length
     int d_t;  // Error correction capability = (n-k)/2
+    int d_fcr; // First consecutive root. FX.25 uses 1, IL2P uses 0.
     GaloisField256 d_gf;
     std::vector<uint8_t> d_generator_poly;
     /** init_rs / encode_rs: generator coefficients in index form (log), A0=255 for zero poly coeff */
@@ -114,7 +115,7 @@ class ReedSolomonEncoder {
 
     void build_generator_poly() {
         /* Same recurrence as Phil Karn init_rs.c (genpoly), roots alpha^{FCR*PRIM + i*PRIM}. */
-        const unsigned FCR = 1;
+        const unsigned FCR = static_cast<unsigned>(d_fcr);
         const unsigned PRIM = 1;
         const int nroots = 2 * d_t;
 
@@ -147,7 +148,7 @@ class ReedSolomonEncoder {
     }
 
   public:
-    ReedSolomonEncoder(int n, int k) : d_n(n), d_k(k), d_t((n - k) / 2) {
+    ReedSolomonEncoder(int n, int k, int fcr = 1) : d_n(n), d_k(k), d_t((n - k) / 2), d_fcr(fcr) {
         if (n != 255) {
             // Only support RS(255,k) codes
             d_n = 255;
@@ -219,6 +220,7 @@ class ReedSolomonDecoder {
     int d_n;  // Code length (255)
     int d_k;  // Data length
     int d_t;  // Error correction capability = (n-k)/2
+    int d_fcr; // First consecutive root. FX.25 uses 1, IL2P uses 0.
     GaloisField256 d_gf;
 
     // Calculate syndromes
@@ -226,10 +228,10 @@ class ReedSolomonDecoder {
         syndromes.resize(2 * d_t);
         bool has_errors = false;
         
-        // Syndrome S_i = R(alpha^(i+1)) for i = 0 to 2t-1
+        // Syndrome S_i = R(alpha^(FCR+i)) for i = 0 to 2t-1
         // where R(x) is the received polynomial
         for (int i = 0; i < 2 * d_t; i++) {
-            uint8_t alpha_power = d_gf.power(2, i + 1); // alpha^(i+1)
+            uint8_t alpha_power = d_gf.power(2, d_fcr + i);
             syndromes[i] = 0;
             
             // Evaluate at alpha^(i+1); coefficient order matches decode_rs Horner (byte j -> x^{n-1-j})
@@ -250,13 +252,13 @@ class ReedSolomonDecoder {
         return has_errors;
     }
 
-    /** Phil Karn decode_rs.h (gr-fec): NN=255, PAD=0, FCR=1, PRIM=1, IPRIM=1, no erasures. */
+    /** Phil Karn decode_rs.h (gr-fec): NN=255, PAD=0, PRIM=1, IPRIM=1, no erasures. */
     bool decode_rs_inplace(std::vector<uint8_t>& data)
     {
         const unsigned NROOTS = static_cast<unsigned>(2 * d_t);
         const unsigned NN = static_cast<unsigned>(d_n);
         const unsigned A0 = NN;
-        const unsigned FCR = 1;
+        const unsigned FCR = static_cast<unsigned>(d_fcr);
         const unsigned PRIM = 1;
         const unsigned IPRIM = 1;
         const int no_eras = 0;
@@ -408,8 +410,11 @@ class ReedSolomonDecoder {
                     num1 = d_gf.add(num1, d_gf.gf_alpha_to(idx));
                 }
             }
-            uint8_t num2 =
-                d_gf.gf_alpha_to(GaloisField256::gf_modnn(root[(unsigned)j] * (FCR - 1u) + NN));
+            int fcr_term = static_cast<int>(root[(unsigned)j]) * (d_fcr - 1);
+            int fcr_mod = fcr_term % static_cast<int>(NN);
+            if (fcr_mod < 0)
+                fcr_mod += static_cast<int>(NN);
+            uint8_t num2 = d_gf.gf_alpha_to(static_cast<unsigned>(fcr_mod));
             uint8_t den = 0;
             unsigned lim = std::min(static_cast<unsigned>(deg_lambda), NROOTS - 1u) & ~1u;
             for (i = static_cast<int>(lim); i >= 0; i -= 2) {
@@ -435,8 +440,8 @@ class ReedSolomonDecoder {
     }
 
   public:
-    ReedSolomonDecoder(int n, int k)
-        : d_n(n != 255 ? 255 : n), d_k(k), d_t(((n != 255 ? 255 : n) - k) / 2) {}
+    ReedSolomonDecoder(int n, int k, int fcr = 1)
+        : d_n(n != 255 ? 255 : n), d_k(k), d_t(((n != 255 ? 255 : n) - k) / 2), d_fcr(fcr) {}
 
     ~ReedSolomonDecoder() = default;
 

@@ -39,6 +39,7 @@ struct ModulationNegotiation : gr::Block<ModulationNegotiation, gr::NoTagPropaga
 
     detail::ModulationMode negotiated_mode{detail::ModulationMode::mode_4fsk};
     std::unordered_map<std::string, detail::ModulationMode> negotiated_peers{};
+    int missed_control_frames{0};
 
     void start() noexcept {}
 
@@ -100,7 +101,9 @@ struct ModulationNegotiation : gr::Block<ModulationNegotiation, gr::NoTagPropaga
                 cmd_byte,
                 data,
                 len,
-                [this](std::uint8_t c, std::vector<std::uint8_t>&& pb) { publish_pdu(c, std::move(pb)); });
+                [this](std::uint8_t c, std::vector<std::uint8_t>&& pb) { publish_pdu(c, std::move(pb)); },
+                nullptr,
+                &missed_control_frames);
         }
     }
 };

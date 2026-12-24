@@ -9,9 +9,48 @@
 #include <cstdint>
 #include <cstring>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace gnuradio4::packet_protocols::detail {
+
+[[nodiscard]] inline std::uint16_t negotiation_crc16(const std::uint8_t* data, std::size_t length) {
+    std::uint16_t fcs = 0xFFFF;
+    for (std::size_t i = 0; i < length; ++i) {
+        fcs ^= data[i];
+        for (int bit = 0; bit < 8; ++bit) {
+            if (fcs & 1)
+                fcs = static_cast<std::uint16_t>((fcs >> 1) ^ 0x8408);
+            else
+                fcs = static_cast<std::uint16_t>(fcs >> 1);
+        }
+    }
+    return static_cast<std::uint16_t>(fcs ^ 0xFFFF);
+}
+
+[[nodiscard]] inline std::vector<std::uint8_t> append_negotiation_crc(std::vector<std::uint8_t> frame) {
+    const std::uint16_t crc = negotiation_crc16(frame.data(), frame.size());
+    frame.push_back(static_cast<std::uint8_t>(crc & 0xFF));
+    frame.push_back(static_cast<std::uint8_t>((crc >> 8) & 0xFF));
+    return frame;
+}
+
+[[nodiscard]] inline bool strip_negotiation_crc(const std::uint8_t* data,
+                                                std::size_t length,
+                                                std::vector<std::uint8_t>& payload) {
+    payload.clear();
+    if (data == nullptr || length < 2) {
+        return false;
+    }
+    const std::uint16_t got =
+        static_cast<std::uint16_t>(data[length - 2] | (data[length - 1] << 8));
+    const std::uint16_t expect = negotiation_crc16(data, length - 2);
+    if (got != expect) {
+        return false;
+    }
+    payload.assign(data, data + (length - 2));
+    return true;
+}
 
 [[nodiscard]] inline std::vector<std::uint8_t> encode_negotiation_request(
     const std::string& station_id,
@@ -28,7 +67,7 @@ namespace gnuradio4::packet_protocols::detail {
     for (std::size_t i = 0; i < num_modes; ++i) {
         frame.push_back(static_cast<std::uint8_t>(supported_modes[i]));
     }
-    return frame;
+    return append_negotiation_crc(std::move(frame));
 }
 
 [[nodiscard]] inline bool decode_negotiation_request(
@@ -37,6 +76,12 @@ namespace gnuradio4::packet_protocols::detail {
     std::string& station_id,
     ModulationMode& proposed_mode,
     std::vector<ModulationMode>& supported_modes) {
+    std::vector<std::uint8_t> payload;
+    if (!strip_negotiation_crc(data, length, payload)) {
+        return false;
+    }
+    data   = payload.data();
+    length = payload.size();
     if (length < 3 || data == nullptr) {
         return false;
     }
@@ -67,7 +112,7 @@ encode_negotiation_response(const std::string& station_id, bool accepted, Modula
     frame.insert(frame.end(), station_id.begin(), station_id.begin() + id_len);
     frame.push_back(accepted ? 1 : 0);
     frame.push_back(static_cast<std::uint8_t>(negotiated_mode));
-    return frame;
+    return append_negotiation_crc(std::move(frame));
 }
 
 [[nodiscard]] inline bool decode_negotiation_response(
@@ -76,6 +121,12 @@ encode_negotiation_response(const std::string& station_id, bool accepted, Modula
     std::string& station_id,
     bool& accepted,
     ModulationMode& negotiated_mode) {
+    std::vector<std::uint8_t> payload;
+    if (!strip_negotiation_crc(data, length, payload)) {
+        return false;
+    }
+    data   = payload.data();
+    length = payload.size();
     if (length < 3 || data == nullptr) {
         return false;
     }
@@ -97,10 +148,16 @@ encode_negotiation_response(const std::string& station_id, bool accepted, Modula
     frame.push_back(id_len);
     frame.insert(frame.end(), station_id.begin(), station_id.begin() + id_len);
     frame.push_back(static_cast<std::uint8_t>(new_mode));
-    return frame;
+    return append_negotiation_crc(std::move(frame));
 }
 
 [[nodiscard]] inline bool decode_mode_change(const std::uint8_t* data, std::size_t length, std::string& station_id, ModulationMode& new_mode) {
+    std::vector<std::uint8_t> payload;
+    if (!strip_negotiation_crc(data, length, payload)) {
+        return false;
+    }
+    data   = payload.data();
+    length = payload.size();
     if (length < 2 || data == nullptr) {
         return false;
     }
@@ -132,7 +189,7 @@ encode_quality_feedback(const std::string& station_id, float snr_db, float ber, 
     appendLe32(snr_db);
     appendLe32(ber);
     appendLe32(quality_score);
-    return frame;
+    return append_negotiation_crc(std::move(frame));
 }
 
 [[nodiscard]] inline bool decode_quality_feedback(const std::uint8_t* data,
@@ -141,6 +198,12 @@ encode_quality_feedback(const std::string& station_id, float snr_db, float ber, 
                                                   float& snr_db,
                                                   float& ber,
                                                   float& quality_score) {
+    std::vector<std::uint8_t> payload;
+    if (!strip_negotiation_crc(data, length, payload)) {
+        return false;
+    }
+    data   = payload.data();
+    length = payload.size();
     if (length < 14 || data == nullptr) {
         return false;
     }

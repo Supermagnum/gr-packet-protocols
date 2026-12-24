@@ -7,6 +7,7 @@
 #include <gnuradio-4.0/Tensor.hpp>
 #include <gnuradio-4.0/packet_protocols/AdaptiveRateControl.hpp>
 
+#include <algorithm>
 #include <string_view>
 #include <vector>
 
@@ -78,6 +79,48 @@ static suite AdaptiveRateSuite = [] {
         std::vector<M> allowed{M::mode_2fsk, M::mode_4fsk, M::mode_qpsk, M::mode_qam16, M::mode_qam64_6250};
         expect(engine.recommend_mode(40.F, 0.00001F) == M::mode_qam256);
         expect(engine.recommend_mode_among(40.F, 0.00001F, allowed) == M::mode_qam64_6250);
+    };
+
+    "update_quality stays inside the supported 2 m mode list"_test = [] {
+        using M = gnuradio4::packet_protocols::detail::ModulationMode;
+        gnuradio4::packet_protocols::detail::AdaptiveRateEngine engine(M::mode_2fsk, true, 1.F, false);
+        std::vector<M> allowed{M::mode_2fsk, M::mode_4fsk, M::mode_8fsk, M::mode_16fsk,
+                               M::mode_bpsk, M::mode_qpsk, M::mode_8psk, M::mode_qam16,
+                               M::mode_qam64_6250};
+        engine.set_supported_modes(allowed);
+        expect(engine.recommend_mode(40.F, 0.00001F) == M::mode_qam64_6250);
+        for (int i = 0; i < 24; ++i) {
+            engine.update_quality(40.F, 0.00001F, 0.99F);
+        }
+        expect(engine.current_mode() != M::mode_qam256);
+        expect(std::find(allowed.begin(), allowed.end(), engine.current_mode()) != allowed.end());
+        expect(engine.recommended_mode() == M::mode_qam64_6250);
+    };
+
+    "receiver quality update does not switch when local switching is disabled"_test = [] {
+        using M = gnuradio4::packet_protocols::detail::ModulationMode;
+        gnuradio4::packet_protocols::detail::AdaptiveRateEngine engine(M::mode_2fsk, true, 2.F, false);
+        engine.set_local_switching_enabled(false);
+        engine.update_quality(40.F, 0.00001F, 0.99F);
+        expect(engine.current_mode() == M::mode_2fsk);
+        expect(engine.recommended_mode() != M::mode_2fsk);
+    };
+
+    "fading uses averaged SNR and does not jump from QAM16 straight to 2FSK"_test = [] {
+        using M = gnuradio4::packet_protocols::detail::ModulationMode;
+        gnuradio4::packet_protocols::detail::AdaptiveRateEngine engine(M::mode_qam16, true, 1.F, false);
+        std::vector<M> allowed{M::mode_2fsk, M::mode_4fsk, M::mode_8fsk, M::mode_16fsk,
+                               M::mode_bpsk, M::mode_qpsk, M::mode_8psk, M::mode_qam16,
+                               M::mode_qam64_6250};
+        engine.set_supported_modes(allowed);
+        for (int i = 0; i < 8; ++i) {
+            engine.update_quality(22.F, 0.0001F, 0.9F);
+        }
+        engine.set_modulation_mode(M::mode_qam16);
+        const int before = engine.get_data_rate();
+        engine.update_quality(12.F, 0.002F, 0.5F);
+        expect(engine.current_mode() != M::mode_2fsk);
+        expect(engine.get_data_rate() <= before);
     };
 };
 
