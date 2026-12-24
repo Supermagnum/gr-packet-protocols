@@ -59,7 +59,7 @@ This is offering complete packet radio protocol support for GNU Radio applicatio
 
 Earlier Status, RESULTS.md, and docs/test-results figures recorded before the protocol, receiver, and simulation fixes were invalid and are replaced here.
 
-Speed adaptation and modulation negotiation were tested on branch `main` with an IQ link-budget simulation. Recorded numbers are in [simulations/link_budget/RESULTS.md](simulations/link_budget/RESULTS.md). This section reports those recorded outcomes, including failures. Missing items are listed as not run. They are not estimated.
+Speed adaptation and modulation negotiation were tested on branch `main` with an IQ link-budget simulation. Recorded numbers from the 1000-frame matrix are in [simulations/link_budget/RESULTS.md](simulations/link_budget/RESULTS.md). Missing items are listed as not run. They are not estimated.
 
 The intended path is:
 
@@ -72,90 +72,39 @@ Simulated hops:
 - Handheld access at 4 km and 12 km on 2 m and 70 cm (`HHSTA-2m-4km`, `HHSTA-70cm-4km`, `HHSTA-2m-12km`, `HHSTA-70cm-12km`).
 - 100 km backbone on 2 m (`BB-2m`), 70 cm (`BB-70cm`), and 3 cm in both directions (`BB-3cm-AB`, `BB-3cm-BA`).
 
-Fixed-mode IQ runs used 1000 frames per point, AX.25, FX.25, and IL2P, payloads of 64 and 256 bytes, and no fade plus Rician K=10 dB, Rician K=3 dB, and Rayleigh. RESULTS.md records 2448 fixed-mode points.
+Fixed-mode IQ runs used 1000 frames per point, AX.25, FX.25, and IL2P, payloads of 64 and 256 bytes, and no fade plus Rician K=10 dB, Rician K=3 dB, and Rayleigh. RESULTS.md records 2448 fixed-mode points from this rerun after the negotiation handshake fix.
 
 End-to-end dual-hop decode and re-encode used FX.25, a 64-byte payload, and 1000 frames on 2 m: Handheld 1 -> A -> B -> Handheld 2, then the reverse path. Forward recovered 1000 / 1000 frames. Reverse recovered 1000 / 1000 frames.
 
-Adaptation used FX.25, a 64-byte payload, and SNR measured from the received IQ. Two `adaptive_rate_control` and `modulation_negotiation` peers exchanged quality feedback and negotiation frames over the simulated radio link. The recorded pass check required both ends to agree, the mode data rate to rise on the way up and fall on the way down, and no repeated mode cycling at steady SNR. RESULTS.md records 32 adaptation runs: 0 passed that check and 32 failed it.
-
-### How the runs were held
-
-- Stepped SNR sweep on every hop: 16 evenly spaced commanded sample-SNR levels from -5 dB to 60 dB, then the same 16 levels back down, for 32 steps. Each level was held for 1000 FX.25 frames.
-- Fading on 2 m and 70 cm: the same sweep with Rician K=3 dB. Adaptation fading was not run on 3 cm. Rayleigh and Rician K=10 dB fading were used in the fixed-mode IQ matrix.
-- 3 cm weather: IQ runs and adaptation used clear air, fog, and rain at 5, 20, 50, then 0 mm/h. Each weather adaptation step was held for 1000 frames. Sample SNR was derived from hop C/N0 and the sample rate of the mode in use.
-- Lost negotiation frames: every negotiation frame was dropped. Each level was held for 1000 frames.
-- Corrupted negotiation frames: one payload bit of every negotiation frame was inverted. Each level was held for 1000 frames.
-
-### Stepped SNR sweep
-
-| Hop | Ends agree | Step up then down | Mode changes | Steady SNR cycling | Result |
-|---|---|---|---:|---:|---|
-| HHSTA-2m-4km | False | True | 8 | 0 | FAIL |
-| HHSTA-70cm-4km | False | True | 13 | 0 | FAIL |
-| HHSTA-2m-12km | False | True | 8 | 0 | FAIL |
-| HHSTA-70cm-12km | False | True | 14 | 0 | FAIL |
-| BB-2m | False | True | 7 | 0 | FAIL |
-| BB-70cm | False | True | 14 | 0 | FAIL |
-| BB-3cm-AB | False | True | 14 | 0 | FAIL |
-| BB-3cm-BA | False | True | 13 | 0 | FAIL |
-
-Every normal sweep failed because the two ends did not agree.
-
-### Fading on 2 m and 70 cm
-
-| Hop | Ends agree | Step up then down | Mode changes | Steady SNR cycling | Result |
-|---|---|---|---:|---:|---|
-| HHSTA-2m-4km | False | False | 2 | 0 | FAIL |
-| HHSTA-70cm-4km | True | False | 5 | 0 | FAIL |
-| HHSTA-2m-12km | True | False | 4 | 0 | FAIL |
-| HHSTA-70cm-12km | True | False | 5 | 0 | FAIL |
-| BB-2m | False | False | 2 | 0 | FAIL |
-| BB-70cm | True | False | 5 | 0 | FAIL |
-
-### 3 cm clear air, fog, and rain
-
-Computed 100 km 3 cm channel SNR values from RESULTS.md:
-
-| Direction | clear | fog | rain 5 mm/h | rain 20 mm/h | rain 50 mm/h | rain 0 mm/h |
-|---|---:|---:|---:|---:|---:|---:|
-| BB-3cm-AB | 40.98 | 40.73 | 38.85 | 30.13 | 7.46 | 40.73 |
-| BB-3cm-BA | 40.82 | 40.56 | 38.56 | 29.41 | 5.85 | 40.56 |
-
 Weather IQ runs used FX.25, 64-byte payloads, and 1000 frames. There were 180 weather IQ points. Clear air, fog, rain at 5 mm/h, rain at 20 mm/h, and the return to 0 mm/h recorded frame error rate 0.0 on every simulated mode. Rain at 50 mm/h recorded frame error rate greater than 0 on 17 of 30 points. On both 3 cm directions, MODE_2FSK, MODE_4FSK, and MODE_8FSK recorded frame error rate 0.0 at rain 50 mm/h. The failing rain_50 rows are in RESULTS.md.
 
-Weather adaptation runs used six steps: clear, fog, rain 5 mm/h, rain 20 mm/h, rain 50 mm/h, then 0 mm/h.
+### 3 cm link loss
 
-| Direction | Ends agree | Step up then down | Mode changes | Modes in order | Result |
-|---|---|---|---:|---|---|
-| BB-3cm-AB | True | False | 5 | MODE_4FSK, MODE_8FSK, MODE_16FSK, MODE_QAM16, MODE_QAM16, MODE_BPSK_12500 | FAIL |
-| BB-3cm-BA | True | False | 5 | MODE_4FSK, MODE_8FSK, MODE_16FSK, MODE_QAM16, MODE_QAM16, MODE_BPSK_12500 | FAIL |
+The recorded 3 cm hop budgets use the fog climate assumption. BB-3cm-AB free-space loss is 152.61 dB and fog path loss is 153.97 dB, with fog SNR 40.73 dB. BB-3cm-BA free-space loss is 152.78 dB and fog path loss is 154.14 dB, with fog SNR 40.56 dB. The extra path loss above free space is P.526 diffraction plus P.676 gaseous absorption plus P.840 fog. P.530 multipath fade depth of about 23 dB is recorded as required margin and is not subtracted from median SNR.
 
-On the rain 50 mm/h step, BB-3cm-AB recorded frame error rate 0.947 on `MODE_QAM16` and BB-3cm-BA recorded frame error rate 1.0 on `MODE_QAM16`. Both runs failed because the mode data rate did not rise and then fall across the six weather steps.
+Rain attenuation uses ITU-R P.838-3 and the P.530 effective rain path. At 50 mm/h, BB-3cm-AB path loss rose to 187.24 dB, which is 33.27 dB above the fog path loss, and SNR fell to 7.46 dB. BB-3cm-BA path loss rose to 188.85 dB, which is 34.71 dB above the fog path loss, and SNR fell to 5.85 dB. After rain returned to 0 mm/h, both directions returned to the fog budgets. Full figures, including 5 mm/h and 20 mm/h, are in RESULTS.md.
+
+Weather IQ converts hop C/N0 to sample SNR at each mode sample rate, so slower modes see a higher sample SNR than the hop SNR. At rain 50 mm/h the higher-order modes lost the link. The 3 cm weather adaptation runs used those stepped budgets with 1000 frames per step. Both ends agreed. On the 50 mm/h step both ends stayed on QAM16. Frame error rate on that step was 0.947 on BB-3cm-AB and 1.000 on BB-3cm-BA. After rain cleared both ends moved to BPSK_12500.
+
+### Adaptation after the handshake fix
+
+The 1000-frame adaptation matrix was rerun on `main` after the negotiation handshake fix. Each run used FX.25, a 64-byte payload, and SNR measured from the received IQ. Two `adaptive_rate_control` and `modulation_negotiation` peers exchanged quality feedback and negotiation frames over the simulated radio link.
+
+RESULTS.md records 32 adaptation runs. Both ends agreed on all 32 runs. Adaptation pass criteria require both ends to agree, the mode data rate to rise on the way up and fall on the way down, and no repeated mode cycling at steady SNR. Of those 32 runs, 5 passed and 27 failed that check.
+
+The five passing runs were:
+
+- HHSTA-2m-12km stepped SNR, no fade
+- HHSTA-2m-12km stepped SNR with corrupted negotiation frames
+- HHSTA-2m-4km stepped SNR with corrupted negotiation frames
+- BB-2m stepped SNR, no fade
+- BB-2m stepped SNR with corrupted negotiation frames
+
+The eight dropped-negotiation runs stayed on 2FSK, so they did not rise and fall. Several 70 cm and 3 cm stepped sweeps rose to BPSK_12500 and remained there on the way down. HHSTA-2m-4km and BB-70cm stepped sweeps without dropped frames delayed the rise until after the SNR peak. Rician K=3 dB runs agreed at both ends and did not meet the rise-and-fall check. Steady SNR cycling was 0 on every run.
+
+The adaptation plot in [docs/test-results](docs/test-results/README.md) is from this 1000-frame matrix.
 
 The P.1853 rain-fade time series was not implemented.
-
-### Lost and corrupted negotiation frames
-
-| Hop | Case | Ends agree | Step up then down | Mode changes | Result |
-|---|---|---|---|---:|---|
-| HHSTA-2m-4km | dropped | True | False | 0 | FAIL |
-| HHSTA-2m-4km | corrupted | False | True | 7 | FAIL |
-| HHSTA-70cm-4km | dropped | True | False | 0 | FAIL |
-| HHSTA-70cm-4km | corrupted | False | True | 14 | FAIL |
-| HHSTA-2m-12km | dropped | True | False | 0 | FAIL |
-| HHSTA-2m-12km | corrupted | False | True | 7 | FAIL |
-| HHSTA-70cm-12km | dropped | True | False | 0 | FAIL |
-| HHSTA-70cm-12km | corrupted | False | True | 14 | FAIL |
-| BB-2m | dropped | True | False | 0 | FAIL |
-| BB-2m | corrupted | False | False | 4 | FAIL |
-| BB-70cm | dropped | True | False | 0 | FAIL |
-| BB-70cm | corrupted | False | True | 14 | FAIL |
-| BB-3cm-AB | dropped | True | False | 0 | FAIL |
-| BB-3cm-AB | corrupted | False | True | 14 | FAIL |
-| BB-3cm-BA | dropped | True | False | 0 | FAIL |
-| BB-3cm-BA | corrupted | False | True | 14 | FAIL |
-
-Dropped-negotiation runs stayed on `MODE_2FSK` with both ends agreeing, and they failed the pass check because the mode data rate did not rise and then fall.
 
 ### What was not tested
 
@@ -858,7 +807,7 @@ are documented in **[test-results.md](test-results.md)**. That file lists the re
 **`PYTHONPATH`** / **`LD_LIBRARY_PATH`** settings for Python QA, Boost.UT FetchContent for GR4,
 compiler/toolchain pitfalls, and recorded verification passes. Numerical link-budget and adaptation
 tables are in **[simulations/link_budget/RESULTS.md](simulations/link_budget/RESULTS.md)**.
-RESULTS.md records 2448 fixed-mode points, 180 weather IQ points, end-to-end dual-hop decode and re-encode, and 32 adaptation runs. All 32 adaptation runs failed the recorded pass check. Earlier Status, RESULTS.md, and docs/test-results figures were invalid and have been replaced. The P.1853 rain time series was not run.
+RESULTS.md records 2448 fixed-mode points, 180 weather IQ points, end-to-end dual-hop decode and re-encode, and 32 adaptation runs from the 1000-frame matrix taken after the negotiation handshake fix. Both ends agreed on all 32 adaptation runs. Five of those runs passed the recorded adaptation check. Earlier Status, RESULTS.md, and docs/test-results figures recorded before the protocol and modem fixes were invalid and have been replaced. The P.1853 rain time series was not run.
 
 Contributor and agent handoff (branch boundaries, completed scope, known limits): **[HANDOFF.md](HANDOFF.md)**.
 

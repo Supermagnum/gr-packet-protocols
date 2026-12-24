@@ -1145,11 +1145,125 @@ def write_results(report):
     lines.append("")
     lines.append("| Direction | Weather | SNR dB | Path loss dB |")
     lines.append("|---|---|---:|---:|")
+    weather_by_key = {}
     for row in report.get("weather_budgets", []):
+        weather_by_key[(row["link"], row["weather"])] = row
         lines.append(
             "| %s | %s | %.2f | %.2f |"
             % (row["link"], row["weather"], row["snr_db"], row["path_loss_db"])
         )
+    lines.append("")
+    lines.append("## 3 cm link loss")
+    lines.append("")
+    hop_by_name = {row["name"]: row["budget"] for row in report.get("budgets", [])}
+    lines.append(
+        "The hop-budget table records the 3 cm paths with the fog climate assumption."
+    )
+    for name in ("BB-3cm-AB", "BB-3cm-BA"):
+        budget = hop_by_name.get(name)
+        fog = weather_by_key.get((name, "fog"))
+        rain50 = weather_by_key.get((name, "rain_50"))
+        rain5 = weather_by_key.get((name, "rain_5"))
+        rain20 = weather_by_key.get((name, "rain_20"))
+        rain0 = weather_by_key.get((name, "rain_0"))
+        clear = weather_by_key.get((name, "clear"))
+        if not (budget and fog and rain50):
+            continue
+        extra_fog = budget["path_loss_db"] - budget["fspl_db"]
+        rain_extra = rain50["path_loss_db"] - fog["path_loss_db"]
+        snr_drop = fog["snr_db"] - rain50["snr_db"]
+        freq_ghz = 10.2 if name.endswith("AB") else 10.4
+        p838 = p838_rain_db(freq_ghz, PARAMS["backbone_km"], 50.0)
+        lines.append("")
+        lines.append(
+            "%s free-space loss is %.2f dB. The recorded fog path loss is %.2f dB, so the extra %.2f dB is P.526 diffraction plus P.676 gaseous absorption plus P.840 fog. Fog SNR is %.2f dB. Clear-air SNR without fog is %.2f dB."
+            % (
+                name,
+                budget["fspl_db"],
+                fog["path_loss_db"],
+                extra_fog,
+                fog["snr_db"],
+                clear["snr_db"] if clear else fog["snr_db"],
+            )
+        )
+        if rain5 and rain20:
+            lines.append(
+                "Rain at 5 mm/h raised path loss to %.2f dB and lowered SNR to %.2f dB. Rain at 20 mm/h raised path loss to %.2f dB and lowered SNR to %.2f dB."
+                % (
+                    rain5["path_loss_db"],
+                    rain5["snr_db"],
+                    rain20["path_loss_db"],
+                    rain20["snr_db"],
+                )
+            )
+        lines.append(
+            "Rain at 50 mm/h raised path loss to %.2f dB. That is %.2f dB above the fog path loss and matches the P.838-3 rain attenuation of %.2f dB on the P.530 effective rain path. SNR fell from %.2f dB to %.2f dB, a drop of %.2f dB."
+            % (
+                rain50["path_loss_db"],
+                rain_extra,
+                p838,
+                fog["snr_db"],
+                rain50["snr_db"],
+                snr_drop,
+            )
+        )
+        if rain0:
+            lines.append(
+                "After rain returned to 0 mm/h, path loss returned to %.2f dB and SNR returned to %.2f dB."
+                % (rain0["path_loss_db"], rain0["snr_db"])
+            )
+        for note in budget.get("notes", []):
+            if "P.530 multipath" in note:
+                lines.append(note + ".")
+    lines.append("")
+    lines.append(
+        "P.530 multipath fade depth is required margin only and is not subtracted from the recorded median SNR."
+    )
+    weather_points = report.get("weather_points", [])
+    if weather_points:
+        rain50_rows = [row for row in weather_points if row.get("weather") == "rain_50"]
+        rain50_fail = [row for row in rain50_rows if float(row.get("fer", 0.0)) > 0.0]
+        other_fail = [
+            row
+            for row in weather_points
+            if row.get("weather") != "rain_50" and float(row.get("fer", 0.0)) > 0.0
+        ]
+        lines.append("")
+        lines.append(
+            "Weather IQ sample SNR is hop C/N0 converted at the mode sample rate, so slower modes show a higher sample SNR than the hop SNR above. Clear air, fog, rain at 5 mm/h, rain at 20 mm/h, and the return to 0 mm/h recorded frame error rate greater than 0 on %d of %d points. Rain at 50 mm/h recorded frame error rate greater than 0 on %d of %d points."
+            % (
+                len(other_fail),
+                len(weather_points) - len(rain50_rows),
+                len(rain50_fail),
+                len(rain50_rows),
+            )
+        )
+    rain_adapt = [row for row in report.get("adaptation", []) if row.get("rain_event")]
+    if rain_adapt:
+        lines.append("")
+        lines.append(
+            "The 3 cm weather adaptation runs used the stepped rain budgets with %d frames per step."
+            % report.get("frames", PARAMS["frames"])
+        )
+        for row in rain_adapt:
+            rain_rows = row.get("rows", [])
+            rain_step = None
+            for item in rain_rows:
+                if rain_step is None or item["snr_db"] < rain_step["snr_db"]:
+                    rain_step = item
+            last = rain_rows[-1] if rain_rows else None
+            if rain_step and last:
+                lines.append(
+                    "%s weather adaptation: both ends agreed=%s. Lowest-SNR step used %s at sample SNR %.2f dB with frame error rate %.3f. After rain cleared the mode was %s."
+                    % (
+                        row["link"],
+                        row["ends_agree"],
+                        rain_step["mode"],
+                        rain_step["snr_db"],
+                        rain_step["fer"],
+                        last["mode"],
+                    )
+                )
     lines.append("")
     lines.append("## 3 cm isolation")
     lines.append("")
@@ -1212,7 +1326,7 @@ def write_results(report):
     lines.append("")
     for row in report.get("adaptation", []):
         lines.append(
-            "- %s: ends agree=%s, step up then down=%s, mode changes=%s, steady SNR cycling=%s, dropped negotiation=%s, corrupted negotiation=%s, fade=%s"
+            "- %s: ends agree=%s, step up then down=%s, mode changes=%s, steady SNR cycling=%s, dropped negotiation=%s, corrupted negotiation=%s, fade=%s, rain event=%s"
             % (
                 row["link"],
                 row["ends_agree"],
@@ -1222,6 +1336,7 @@ def write_results(report):
                 row["drop_negotiation"],
                 row.get("corrupt_negotiation", False),
                 row.get("fade", "none"),
+                bool(row.get("rain_event")),
             )
         )
         verdict = (

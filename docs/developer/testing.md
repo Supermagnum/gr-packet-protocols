@@ -69,4 +69,4 @@ The same `PYTHONPATH` and `LD_LIBRARY_PATH` settings as CTest are required when 
 
 ## Link simulation
 
-`simulations/link_budget/RESULTS.md` records the 1000-frame IQ simulation. Dual-hop decode and a P.1853 rain time series were not run. Adaptation pass and fail outcomes are listed in that file and summarized in `docs/test-results/README.md`.
+`simulations/link_budget/RESULTS.md` records the 1000-frame IQ simulation, including dual-hop decode and re-encode. A P.1853 rain time series was not run. Adaptation pass and fail outcomes are listed in that file and summarized in `docs/test-results/README.md`.

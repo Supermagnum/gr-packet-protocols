@@ -157,6 +157,7 @@ ctest --output-on-failure
 |------|--------|
 | `ctest` | 16 passed, 0 failed, 0 skipped |
 | `qa_packet_iq_chain.py -v` | 6 passed, 0 failed, 0 skipped |
+| `qa_modulation_negotiation.py -v` | 11 passed, 0 failed, 0 skipped |
 | `qa_rs_fec_codec.py -v` | 0 passed, 0 failed, 2 skipped (`reedsolo` missing) |
 | Import with the documented `PYTHONPATH` only | failed: loaded `/usr/local` `packet_protocols` and raised `undefined symbol: il2p_encoder::make` |
 | Import after `qa_gr_test_env.ensure_build_packet_protocols_first()` | exit 0 |
@@ -190,7 +191,9 @@ The GNU Radio 4 CTest run is recorded on branch **`gnuradio4`**. This tree does 
 
 ### 7.3 Link simulation
 
-The 1000-frame IQ simulation finished on **`main`**. `simulations/link_budget/RESULTS.md` records 2448 fixed-mode points, 180 weather IQ points, end-to-end dual-hop decode and re-encode, and 32 adaptation runs. Handheld-to-station and station-to-handheld budgets were identical, so each pair was run once. All 32 adaptation runs failed the recorded pass check. The P.1853 rain time series was not run and is listed there as not run. It is not estimated.
+The 1000-frame IQ simulation finished on **`main`** after the negotiation handshake fix. `simulations/link_budget/RESULTS.md` records 2448 fixed-mode points, 180 weather IQ points, end-to-end dual-hop decode and re-encode, and 32 adaptation runs. Handheld-to-station and station-to-handheld budgets were identical, so each pair was run once. Both ends agreed on all 32 adaptation runs. Five of those runs passed the recorded adaptation check. The P.1853 rain time series was not run and is listed there as not run. It is not estimated.
 
 Adaptation pass criteria in that file require both ends to agree, the mode data rate to rise on the way up and fall on the way down, and no repeated mode cycling at steady SNR.
+
+The recorded 3 cm fog budgets are BB-3cm-AB SNR 40.73 dB and BB-3cm-BA SNR 40.56 dB. At rain 50 mm/h, P.838-3 rain attenuation raised path loss by 33.27 dB on BB-3cm-AB and 34.71 dB on BB-3cm-BA. SNR fell to 7.46 dB and 5.85 dB. Weather IQ at rain 50 mm/h recorded frame error rate greater than 0 on 17 of 30 points. The 3 cm section in RESULTS.md records those budgets, including rain attenuation.
 
