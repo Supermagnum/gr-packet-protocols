@@ -2,7 +2,7 @@
 
 This file summarizes how tests are organized per branch, what was executed in a representative verification pass, and how to reproduce full automated runs. GNU Radio **main** (3.10) and **gnuradio4** (4.x) branches use separate CMake trees and must not share assumptions about APIs or loaders.
 
-Last verification note recorded here: **2026-12-23** (workspace toolchain; see §3 and §7).
+Last verification note recorded here: **2026-12-24** (workspace toolchain; see §3 and §7). Earlier figures recorded before the protocol, receiver, and simulation fixes were invalid and are replaced in §7.
 
 ---
 
@@ -128,15 +128,17 @@ Configure-stage **`cmake/gr_python_matches_headers.py`** compares **`gnuradio4::
 
 ## 6. Re-run checklist before release
 
-- [x] **`main`**: Full **`ctest`** after configure with matching GNU Radio Python + **`reedsolo`** optional (see §1.1; **`reedsolo`** remains optional). §7 records the 2026-12-23 run (**15** passed). §5 records the earlier **`build-full-main/`** **13 / 13** scheduler fix. IL2P is no longer HDLC-framed.
+- [x] **`main`**: Full **`ctest`** after configure with matching GNU Radio Python + **`reedsolo`** optional (see §1.1; **`reedsolo`** remains optional). §7 records the 2026-12-24 run (**16** passed). §5 records the earlier **`build-full-main/`** **13 / 13** scheduler fix. IL2P is no longer HDLC-framed.
 - [x] **`gnuradio4`**: Full **`ctest`** against **`/opt/gnuradio4-gcc`** with **GCC 14+** (§3.2) after syncing **`detail/ReedSolomon.hpp`** (§3.2 records **13 / 13**).
 - [x] **`RS_GOLDEN_SHA256`** refreshed for the current Karn encoder output (§5).
 
 ---
 
-## 7. Verification run on 2026-12-23
+## 7. Verification run on 2026-12-24
 
 Host GNU Radio for the **`main`** IQ and Python QA path was **3.11.0.0git-1032-gab049f6e**. The interpreter was **`/usr/bin/python3`** (3.12). **`reedsolo`** was not installed.
+
+Earlier verification figures in this section, README Status, RESULTS.md, and docs/test-results were invalid and are replaced here.
 
 ### 7.1 Branch `main`
 
@@ -153,35 +155,42 @@ ctest --output-on-failure
 
 | Item | Result |
 |------|--------|
-| `ctest` | 15 passed, 0 failed, 0 skipped |
+| `ctest` | 16 passed, 0 failed, 0 skipped |
 | `qa_packet_iq_chain.py -v` | 6 passed, 0 failed, 0 skipped |
 | `qa_rs_fec_codec.py -v` | 0 passed, 0 failed, 2 skipped (`reedsolo` missing) |
-| Import from the build tree, then interpreter shutdown | exit 0 |
+| Import with the documented `PYTHONPATH` only | failed: loaded `/usr/local` `packet_protocols` and raised `undefined symbol: il2p_encoder::make` |
+| Import after `qa_gr_test_env.ensure_build_packet_protocols_first()` | exit 0 |
 | `security/scapy_tests/run_scapy_tests.sh` | attack vectors 68 passed; AX.25 parser 80 passed; KISS parser 50 passed |
+| `simulations/link_budget/qa_link_physics.py -v` | 11 passed, 0 failed, 0 skipped |
 
-Baseline before these fixes, recorded earlier in this workspace: `ctest` 13/13, with `qa_rs_fec_codec.py` skipping 2 tests and `qa_packet_iq_chain.py` skipping 3 payload checks. Import of the then-current tree failed.
+Registered CTest names on this tree:
+
+1. `packet_protocols_rs_single_symbol_flip`
+2. `packet_protocols_il2p_spec_vectors`
+3. `qa_ax25_encoder`
+4. `qa_ax25_decoder`
+5. `qa_fx25_encoder`
+6. `qa_fx25_decoder`
+7. `qa_il2p_encoder`
+8. `qa_il2p_decoder`
+9. `qa_kiss_tnc`
+10. `qa_link_quality_monitor`
+11. `qa_adaptive_rate_control`
+12. `qa_rs_fec_codec`
+13. `qa_rs_cpp_golden_match`
+14. `qa_packet_iq_chain`
+15. `qa_modulation_negotiation`
+16. `qa_adaptive_modem`
+
+CTest wrappers place the build tree first on the Python path. A bare import that uses only the documented `PYTHONPATH` can still resolve the system-installed module.
 
 ### 7.2 Branch `gnuradio4`
 
-```bash
-cmake -S gnuradio4 -B build-gr4 \
-  -DCMAKE_PREFIX_PATH=/opt/gnuradio4-gcc \
-  -DCMAKE_CXX_COMPILER=g++-14 \
-  -DCMAKE_C_COMPILER=gcc-14
-cmake --build build-gr4 -j
-cd build-gr4
-ctest --output-on-failure
-```
-
-| Item | Result |
-|------|--------|
-| `ctest` | 11 passed, 0 failed, 0 skipped |
-
-Baseline before these fixes: `ctest` 10/10. The new `qa_FxIl2pPublished` test is included in the 11.
+The GNU Radio 4 CTest run is recorded on branch **`gnuradio4`**. This tree does not run those GNU Radio 4 tests.
 
 ### 7.3 Link simulation
 
-The 1000-frame IQ simulation finished on **`main`**. `simulations/link_budget/RESULTS.md` records 3600 fixed-mode points and 48 adaptation runs. Dual-hop decode and a P.1853 rain time series were not run and are listed there as not run. They are not estimated.
+The 1000-frame IQ simulation finished on **`main`**. `simulations/link_budget/RESULTS.md` records 2448 fixed-mode points, 180 weather IQ points, end-to-end dual-hop decode and re-encode, and 32 adaptation runs. Handheld-to-station and station-to-handheld budgets were identical, so each pair was run once. All 32 adaptation runs failed the recorded pass check. The P.1853 rain time series was not run and is listed there as not run. It is not estimated.
 
-Adaptation pass criteria in that file require both ends to agree and the mode to step down and back up, with fewer than 40 mode changes. Most normal sweeps failed that check. The 3 cm rain sweeps stayed on `MODE_2FSK` with frame error rate 1.0 and goodput 0, which does not beat the best fixed mode.
+Adaptation pass criteria in that file require both ends to agree, the mode data rate to rise on the way up and fall on the way down, and no repeated mode cycling at steady SNR.
 

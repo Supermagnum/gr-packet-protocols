@@ -57,87 +57,110 @@ This is offering complete packet radio protocol support for GNU Radio applicatio
 
 ## Status
 
+Earlier Status, RESULTS.md, and docs/test-results figures recorded before the protocol, receiver, and simulation fixes were invalid and are replaced here.
+
 Speed adaptation and modulation negotiation were tested on branch `main` with an IQ link-budget simulation. Recorded numbers are in [simulations/link_budget/RESULTS.md](simulations/link_budget/RESULTS.md). This section reports those recorded outcomes, including failures. Missing items are listed as not run. They are not estimated.
 
 The intended path is:
 
 Handheld 1 <-> Station A <-- 100 km backbone --> Station B <-> Handheld 2
 
-Each hop was simulated on its own IQ path. End-to-end dual-hop decode and re-encode was not run as a separate matrix.
+Handheld-to-station and station-to-handheld budgets are identical, so each pair was run once as `HHSTA-*`.
 
 Simulated hops:
 
-- Handheld access at 4 km and 12 km on 2 m and 70 cm, both directions (`HH-*` handheld transmit, `STA-*` station transmit).
+- Handheld access at 4 km and 12 km on 2 m and 70 cm (`HHSTA-2m-4km`, `HHSTA-70cm-4km`, `HHSTA-2m-12km`, `HHSTA-70cm-12km`).
 - 100 km backbone on 2 m (`BB-2m`), 70 cm (`BB-70cm`), and 3 cm in both directions (`BB-3cm-AB`, `BB-3cm-BA`).
 
-Adaptation used FX.25, a 64-byte payload, and SNR measured from the received IQ. Two `adaptive_rate_control` and `modulation_negotiation` peers exchanged quality feedback and negotiation frames. The recorded pass check required both ends to agree, the mode index at the midpoint to be no higher than at the start and the final mode index to be no lower than at the midpoint, and fewer than 40 mode changes. RESULTS.md records 48 adaptation runs: 19 passed that check and 29 failed it.
+Fixed-mode IQ runs used 1000 frames per point, AX.25, FX.25, and IL2P, payloads of 64 and 256 bytes, and no fade plus Rician K=10 dB, Rician K=3 dB, and Rayleigh. RESULTS.md records 2448 fixed-mode points.
+
+End-to-end dual-hop decode and re-encode used FX.25, a 64-byte payload, and 1000 frames on 2 m: Handheld 1 -> A -> B -> Handheld 2, then the reverse path. Forward recovered 1000 / 1000 frames. Reverse recovered 1000 / 1000 frames.
+
+Adaptation used FX.25, a 64-byte payload, and SNR measured from the received IQ. Two `adaptive_rate_control` and `modulation_negotiation` peers exchanged quality feedback and negotiation frames over the simulated radio link. The recorded pass check required both ends to agree, the mode data rate to rise on the way up and fall on the way down, and no repeated mode cycling at steady SNR. RESULTS.md records 32 adaptation runs: 0 passed that check and 32 failed it.
 
 ### How the runs were held
 
-- Stepped SNR sweep on every hop: 16 evenly spaced commanded levels from -5 dB to 60 dB (about 4.3 dB apart), then the same 16 levels back down, for 32 steps. Each level was held for 40 FX.25 frames so goodput and frame error rate could be measured.
-- Fading on 2 m and 70 cm: the same sweep with Rician K=3 dB. Adaptation fading was not run on 3 cm. Rayleigh and Rician K=10 dB fading were used in the fixed-mode IQ matrix, not in the adaptation runs.
-- 3 cm weather: link budgets were computed for clear air, fog, and rain at 5, 20, and 50 mm/h. The adaptation rain event used stepped rain rates 0, 5, 20, 50, then 0 mm/h. Those 0 mm/h adaptation steps used the hop-budget SNR, which includes the default fog term. The clear-air weather budget with fog set to zero was not used as a separate adaptation IQ run. Fog was budgeted and was not run as its own adaptation sweep.
-- Lost negotiation frames: every negotiation frame was dropped. Each level was held for 20 frames.
-- Corrupted negotiation frames: the first payload byte of every negotiation frame was inverted. Each level was held for 20 frames.
+- Stepped SNR sweep on every hop: 16 evenly spaced commanded sample-SNR levels from -5 dB to 60 dB, then the same 16 levels back down, for 32 steps. Each level was held for 1000 FX.25 frames.
+- Fading on 2 m and 70 cm: the same sweep with Rician K=3 dB. Adaptation fading was not run on 3 cm. Rayleigh and Rician K=10 dB fading were used in the fixed-mode IQ matrix.
+- 3 cm weather: IQ runs and adaptation used clear air, fog, and rain at 5, 20, 50, then 0 mm/h. Each weather adaptation step was held for 1000 frames. Sample SNR was derived from hop C/N0 and the sample rate of the mode in use.
+- Lost negotiation frames: every negotiation frame was dropped. Each level was held for 1000 frames.
+- Corrupted negotiation frames: one payload bit of every negotiation frame was inverted. Each level was held for 1000 frames.
 
 ### Stepped SNR sweep
 
-All 12 hops failed the recorded pass check.
+| Hop | Ends agree | Step up then down | Mode changes | Steady SNR cycling | Result |
+|---|---|---|---:|---:|---|
+| HHSTA-2m-4km | False | True | 8 | 0 | FAIL |
+| HHSTA-70cm-4km | False | True | 13 | 0 | FAIL |
+| HHSTA-2m-12km | False | True | 8 | 0 | FAIL |
+| HHSTA-70cm-12km | False | True | 14 | 0 | FAIL |
+| BB-2m | False | True | 7 | 0 | FAIL |
+| BB-70cm | False | True | 14 | 0 | FAIL |
+| BB-3cm-AB | False | True | 14 | 0 | FAIL |
+| BB-3cm-BA | False | True | 13 | 0 | FAIL |
 
-| Hop | Ends agree | Step down and up | Mode changes | Result |
-|---|---|---|---:|---|
-| HH-2m-4km | False | False | 7 | FAIL |
-| STA-2m-4km | False | False | 7 | FAIL |
-| HH-2m-12km | False | False | 7 | FAIL |
-| STA-2m-12km | False | False | 7 | FAIL |
-| BB-2m | False | False | 7 | FAIL |
-| HH-70cm-4km | True | False | 9 | FAIL |
-| STA-70cm-4km | True | False | 9 | FAIL |
-| HH-70cm-12km | True | False | 9 | FAIL |
-| STA-70cm-12km | True | False | 9 | FAIL |
-| BB-70cm | True | False | 9 | FAIL |
-| BB-3cm-AB | True | False | 9 | FAIL |
-| BB-3cm-BA | True | False | 9 | FAIL |
-
-On 2 m the two ends did not stay on the same mode. On 70 cm and 3 cm the ends agreed, and the recorded `step down and up` flag was still False.
+Every normal sweep failed because the two ends did not agree.
 
 ### Fading on 2 m and 70 cm
 
-Rician K=3 dB adaptation runs:
-
-| Hop | Ends agree | Step down and up | Mode changes | Result |
-|---|---|---|---:|---|
-| HH-2m-4km | False | False | 2 | FAIL |
-| STA-2m-4km | False | False | 2 | FAIL |
-| HH-2m-12km | False | False | 2 | FAIL |
-| STA-2m-12km | False | False | 2 | FAIL |
-| BB-2m | False | False | 2 | FAIL |
-| HH-70cm-4km | True | True | 17 | PASS |
-| STA-70cm-4km | True | True | 17 | PASS |
-| HH-70cm-12km | True | True | 17 | PASS |
-| STA-70cm-12km | True | True | 17 | PASS |
-| BB-70cm | True | True | 17 | PASS |
+| Hop | Ends agree | Step up then down | Mode changes | Steady SNR cycling | Result |
+|---|---|---|---:|---:|---|
+| HHSTA-2m-4km | False | False | 2 | 0 | FAIL |
+| HHSTA-70cm-4km | True | False | 5 | 0 | FAIL |
+| HHSTA-2m-12km | True | False | 4 | 0 | FAIL |
+| HHSTA-70cm-12km | True | False | 5 | 0 | FAIL |
+| BB-2m | False | False | 2 | 0 | FAIL |
+| BB-70cm | True | False | 5 | 0 | FAIL |
 
 ### 3 cm clear air, fog, and rain
 
-Computed 100 km 3 cm budgets are below 0 dB SNR even in clear air. Fog is about 0.3 dB worse than clear air. Rain at 5, 20, and 50 mm/h drives SNR far below the receiver noise floor.
+Computed 100 km 3 cm channel SNR values from RESULTS.md:
 
-The rain-event adaptation runs stayed on `MODE_2FSK`. Every rain step had frame error rate 1.0 and goodput 0 bit/s. The best fixed-mode goodput on those links was also 0 bit/s, so adaptation did not beat the best fixed mode. RESULTS.md still records the rain-event adaptation check as PASS on both 3 cm directions because the ends agreed, mode changes were 0, and the recorded step-down-and-up flag was True while the mode never left `MODE_2FSK`. That PASS does not mean the 100 km 3 cm hop carried traffic.
+| Direction | clear | fog | rain 5 mm/h | rain 20 mm/h | rain 50 mm/h | rain 0 mm/h |
+|---|---:|---:|---:|---:|---:|---:|
+| BB-3cm-AB | 40.98 | 40.73 | 38.85 | 30.13 | 7.46 | 40.73 |
+| BB-3cm-BA | 40.82 | 40.56 | 38.56 | 29.41 | 5.85 | 40.56 |
 
-The P.1853 rain-fade time series was not implemented. The 3 cm rain event used the stepped rain rates listed above.
+Weather IQ runs used FX.25, 64-byte payloads, and 1000 frames. There were 180 weather IQ points. Clear air, fog, rain at 5 mm/h, rain at 20 mm/h, and the return to 0 mm/h recorded frame error rate 0.0 on every simulated mode. Rain at 50 mm/h recorded frame error rate greater than 0 on 17 of 30 points. On both 3 cm directions, MODE_2FSK, MODE_4FSK, and MODE_8FSK recorded frame error rate 0.0 at rain 50 mm/h. The failing rain_50 rows are in RESULTS.md.
+
+Weather adaptation runs used six steps: clear, fog, rain 5 mm/h, rain 20 mm/h, rain 50 mm/h, then 0 mm/h.
+
+| Direction | Ends agree | Step up then down | Mode changes | Modes in order | Result |
+|---|---|---|---:|---|---|
+| BB-3cm-AB | True | False | 5 | MODE_4FSK, MODE_8FSK, MODE_16FSK, MODE_QAM16, MODE_QAM16, MODE_BPSK_12500 | FAIL |
+| BB-3cm-BA | True | False | 5 | MODE_4FSK, MODE_8FSK, MODE_16FSK, MODE_QAM16, MODE_QAM16, MODE_BPSK_12500 | FAIL |
+
+On the rain 50 mm/h step, BB-3cm-AB recorded frame error rate 0.947 on `MODE_QAM16` and BB-3cm-BA recorded frame error rate 1.0 on `MODE_QAM16`. Both runs failed because the mode data rate did not rise and then fall across the six weather steps.
+
+The P.1853 rain-fade time series was not implemented.
 
 ### Lost and corrupted negotiation frames
 
-Lost negotiation frames: every hop recorded PASS, with both ends agreeing, 0 mode changes, and the mode remaining `MODE_2FSK`.
+| Hop | Case | Ends agree | Step up then down | Mode changes | Result |
+|---|---|---|---|---:|---|
+| HHSTA-2m-4km | dropped | True | False | 0 | FAIL |
+| HHSTA-2m-4km | corrupted | False | True | 7 | FAIL |
+| HHSTA-70cm-4km | dropped | True | False | 0 | FAIL |
+| HHSTA-70cm-4km | corrupted | False | True | 14 | FAIL |
+| HHSTA-2m-12km | dropped | True | False | 0 | FAIL |
+| HHSTA-2m-12km | corrupted | False | True | 7 | FAIL |
+| HHSTA-70cm-12km | dropped | True | False | 0 | FAIL |
+| HHSTA-70cm-12km | corrupted | False | True | 14 | FAIL |
+| BB-2m | dropped | True | False | 0 | FAIL |
+| BB-2m | corrupted | False | False | 4 | FAIL |
+| BB-70cm | dropped | True | False | 0 | FAIL |
+| BB-70cm | corrupted | False | True | 14 | FAIL |
+| BB-3cm-AB | dropped | True | False | 0 | FAIL |
+| BB-3cm-AB | corrupted | False | True | 14 | FAIL |
+| BB-3cm-BA | dropped | True | False | 0 | FAIL |
+| BB-3cm-BA | corrupted | False | True | 14 | FAIL |
 
-Corrupted negotiation frames: every hop recorded FAIL because the two ends did not agree. Mode changes were 0 and the recorded mode stayed `MODE_2FSK`.
+Dropped-negotiation runs stayed on `MODE_2FSK` with both ends agreeing, and they failed the pass check because the mode data rate did not rise and then fall.
 
 ### What was not tested
 
-- End-to-end dual-hop decode and re-encode as a separate matrix.
 - P.1853 rain-fade time series.
 - Adaptation fading on 3 cm.
-- A dedicated 3 cm adaptation IQ run at the clear-air weather budget, and a dedicated fog-only adaptation sweep.
 - GNU Radio 4 IQ link simulation. The IQ simulation was run on `main`.
 
 Unit tests for adaptive rate control, modulation negotiation, and the adaptive modem are separate from this IQ matrix. See [Automated testing](#automated-testing).
@@ -835,12 +858,9 @@ are documented in **[test-results.md](test-results.md)**. That file lists the re
 **`PYTHONPATH`** / **`LD_LIBRARY_PATH`** settings for Python QA, Boost.UT FetchContent for GR4,
 compiler/toolchain pitfalls, and recorded verification passes. Numerical link-budget and adaptation
 tables are in **[simulations/link_budget/RESULTS.md](simulations/link_budget/RESULTS.md)**.
-Adaptation pass criteria in that file are not met by every sweep. Dual-hop decode and a P.1853
-rain time series were not run.
+RESULTS.md records 2448 fixed-mode points, 180 weather IQ points, end-to-end dual-hop decode and re-encode, and 32 adaptation runs. All 32 adaptation runs failed the recorded pass check. Earlier Status, RESULTS.md, and docs/test-results figures were invalid and have been replaced. The P.1853 rain time series was not run.
 
 Contributor and agent handoff (branch boundaries, completed scope, known limits): **[HANDOFF.md](HANDOFF.md)**.
-
-At this stage the codebase is **correct**, **tested**, and **documented**. The next work would only start if a new requirement comes in—for example GR4 Python bindings maturing enough to warrant a native IQ chain test, or a new protocol being added.
 
 ## Support
 
