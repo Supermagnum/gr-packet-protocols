@@ -325,6 +325,56 @@ class qa_adaptive_modem(gr_unittest.TestCase):
                 n_best = n
         self.assertGreater(best / float(n_best), 0.95)
 
+    def test_2fsk_fx25_recovers_at_8db_sample_snr_16sps(self):
+        from gnuradio.packet_protocols import fx25_decoder
+
+        payload_len = 64
+        frames = 20
+        sample_rate = 1200.0 * 16.0
+        rng = numpy.random.default_rng(3)
+        payloads = [bytes(int(x) for x in rng.integers(0, 256, size=payload_len)) for _ in range(frames)]
+        bits = [i & 1 for i in range(2000)]
+        for payload in payloads:
+            bits.extend(self._fx25_bits(payload))
+            bits.extend([0, 1] * 8)
+        bits.extend([0, 1] * 400)
+        tb = gr.top_block()
+        mod = adaptive_modulator(
+            initial_mode=modulation_mode_t.MODE_2FSK,
+            enable_adaptation=False,
+            sample_rate=sample_rate,
+            fixed_mode=True,
+        )
+        src = blocks.vector_source_b(bits, False)
+        iq_sink = blocks.vector_sink_c()
+        tb.connect(src, mod, iq_sink)
+        tb.run()
+        iq = numpy.array(iq_sink.data(), dtype=numpy.complex64)
+        power = float(numpy.mean(numpy.abs(iq) ** 2)) or 1.0
+        noise_power = power / (10.0 ** (8.0 / 10.0))
+        noise = numpy.sqrt(noise_power / 2.0) * (
+            rng.normal(size=len(iq)) + 1j * rng.normal(size=len(iq))
+        )
+        noisy = (iq + noise).astype(numpy.complex64)
+        demod = adaptive_demodulator(
+            mod.get_rate_control(), sample_rate=sample_rate, fixed_mode=True
+        )
+        tb = gr.top_block()
+        src = blocks.vector_source_c(noisy, False)
+        sink = blocks.vector_sink_b()
+        tb.connect(src, demod, sink)
+        tb.run()
+        rec = [int(x) & 1 for x in sink.data()]
+        tb = gr.top_block()
+        dec = fx25_decoder()
+        src = blocks.vector_source_b(rec, False)
+        decoded = blocks.vector_sink_b()
+        tb.connect(src, dec, decoded)
+        tb.run()
+        raw = bytes(int(x) & 0xFF for x in decoded.data())
+        found = sum(1 for payload in payloads if raw.find(payload) >= 0)
+        self.assertGreaterEqual(found, 16)
+
     def test_measured_snr_tracks_channel_for_fsk_and_qam(self):
         fsk_low = self._snr_after_awgn(modulation_mode_t.MODE_2FSK, 12.0)
         fsk_high = self._snr_after_awgn(modulation_mode_t.MODE_2FSK, 28.0)

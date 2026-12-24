@@ -9,11 +9,39 @@
 #endif
 
 #include "negotiation_frame.h"
+#include <gnuradio/packet_protocols/fx25_il2p_codec.h>
 #include <cstring>
 #include <algorithm>
+#include <utility>
 
 namespace gr {
 namespace packet_protocols {
+
+uint16_t negotiation_crc16(const uint8_t* data, size_t length)
+{
+    return ax25_fcs(data, length);
+}
+
+std::vector<uint8_t> append_negotiation_crc(std::vector<uint8_t> frame)
+{
+    uint16_t crc = negotiation_crc16(frame.data(), frame.size());
+    frame.push_back(static_cast<uint8_t>(crc & 0xFF));
+    frame.push_back(static_cast<uint8_t>((crc >> 8) & 0xFF));
+    return frame;
+}
+
+bool strip_negotiation_crc(const uint8_t* data, size_t length, std::vector<uint8_t>& payload)
+{
+    payload.clear();
+    if (data == nullptr || length < 2)
+        return false;
+    uint16_t got = static_cast<uint16_t>(data[length - 2] | (data[length - 1] << 8));
+    uint16_t expect = negotiation_crc16(data, length - 2);
+    if (got != expect)
+        return false;
+    payload.assign(data, data + (length - 2));
+    return true;
+}
 
 std::vector<uint8_t> encode_negotiation_request(const std::string& station_id,
                                                  modulation_mode_t proposed_mode,
@@ -37,12 +65,18 @@ std::vector<uint8_t> encode_negotiation_request(const std::string& station_id,
         frame.push_back(static_cast<uint8_t>(supported_modes[i]));
     }
     
-    return frame;
+    return append_negotiation_crc(std::move(frame));
 }
 
 bool decode_negotiation_request(const uint8_t* data, size_t length, std::string& station_id,
                                 modulation_mode_t& proposed_mode,
                                 std::vector<modulation_mode_t>& supported_modes) {
+    std::vector<uint8_t> payload;
+    if (!strip_negotiation_crc(data, length, payload)) {
+        return false;
+    }
+    data = payload.data();
+    length = payload.size();
     if (length < 3) {
         return false; // Need at least: id_len(1) + proposed_mode(1) + num_modes(1)
     }
@@ -90,11 +124,17 @@ std::vector<uint8_t> encode_negotiation_response(const std::string& station_id, 
     // Negotiated mode
     frame.push_back(static_cast<uint8_t>(negotiated_mode));
     
-    return frame;
+    return append_negotiation_crc(std::move(frame));
 }
 
 bool decode_negotiation_response(const uint8_t* data, size_t length, std::string& station_id,
                                  bool& accepted, modulation_mode_t& negotiated_mode) {
+    std::vector<uint8_t> payload;
+    if (!strip_negotiation_crc(data, length, payload)) {
+        return false;
+    }
+    data = payload.data();
+    length = payload.size();
     if (length < 3) {
         return false; // Need at least: id_len(1) + accepted(1) + mode(1)
     }
@@ -129,11 +169,17 @@ std::vector<uint8_t> encode_mode_change(const std::string& station_id, modulatio
     // New mode
     frame.push_back(static_cast<uint8_t>(new_mode));
     
-    return frame;
+    return append_negotiation_crc(std::move(frame));
 }
 
 bool decode_mode_change(const uint8_t* data, size_t length, std::string& station_id,
                         modulation_mode_t& new_mode) {
+    std::vector<uint8_t> payload;
+    if (!strip_negotiation_crc(data, length, payload)) {
+        return false;
+    }
+    data = payload.data();
+    length = payload.size();
     if (length < 2) {
         return false; // Need at least: id_len(1) + mode(1)
     }
@@ -187,11 +233,17 @@ std::vector<uint8_t> encode_quality_feedback(const std::string& station_id, floa
     frame.push_back((quality_bits >> 16) & 0xFF);
     frame.push_back((quality_bits >> 24) & 0xFF);
     
-    return frame;
+    return append_negotiation_crc(std::move(frame));
 }
 
 bool decode_quality_feedback(const uint8_t* data, size_t length, std::string& station_id,
                              float& snr_db, float& ber, float& quality_score) {
+    std::vector<uint8_t> payload;
+    if (!strip_negotiation_crc(data, length, payload)) {
+        return false;
+    }
+    data = payload.data();
+    length = payload.size();
     if (length < 14) {
         return false; // Need at least: id_len(1) + id + snr(4) + ber(4) + quality(4)
     }

@@ -11,6 +11,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <utility>
 
 namespace gr {
 namespace packet_protocols {
@@ -48,23 +49,28 @@ std::mutex& rs_mutex()
     return mu;
 }
 
-ReedSolomonEncoder& encoder_for(int nroots)
+ReedSolomonEncoder& encoder_for(int nroots, int fcr = 1)
 {
-    static std::map<int, std::unique_ptr<ReedSolomonEncoder>> cache;
-    auto& slot = cache[nroots];
+    static std::map<std::pair<int, int>, std::unique_ptr<ReedSolomonEncoder>> cache;
+    auto key = std::make_pair(nroots, fcr);
+    auto& slot = cache[key];
     if (!slot)
-        slot = std::make_unique<ReedSolomonEncoder>(255, 255 - nroots);
+        slot = std::make_unique<ReedSolomonEncoder>(255, 255 - nroots, fcr);
     return *slot;
 }
 
-ReedSolomonDecoder& decoder_for(int nroots)
+ReedSolomonDecoder& decoder_for(int nroots, int fcr = 1)
 {
-    static std::map<int, std::unique_ptr<ReedSolomonDecoder>> cache;
-    auto& slot = cache[nroots];
+    static std::map<std::pair<int, int>, std::unique_ptr<ReedSolomonDecoder>> cache;
+    auto key = std::make_pair(nroots, fcr);
+    auto& slot = cache[key];
     if (!slot)
-        slot = std::make_unique<ReedSolomonDecoder>(255, 255 - nroots);
+        slot = std::make_unique<ReedSolomonDecoder>(255, 255 - nroots, fcr);
     return *slot;
 }
+
+// IL2P uses first consecutive root 0. FX.25 keeps first consecutive root 1.
+constexpr int kIl2pFcr = 0;
 
 int fx25_nroots_for_fec(int fec_type)
 {
@@ -476,10 +482,11 @@ bool rs_encode_short(const std::vector<uint8_t>& data, int nroots, std::vector<u
     const int k = 255 - nroots;
     if (static_cast<int>(data.size()) > k)
         return false;
+    // Dire Wolf right-aligns shortened IL2P data in the 255-byte RS block.
     std::vector<uint8_t> block(static_cast<size_t>(k), 0);
-    std::copy(data.begin(), data.end(), block.begin());
+    std::copy(data.begin(), data.end(), block.end() - static_cast<std::ptrdiff_t>(data.size()));
     std::lock_guard<std::mutex> lock(rs_mutex());
-    auto coded = encoder_for(nroots).encode(block);
+    auto coded = encoder_for(nroots, kIl2pFcr).encode(block);
     parity.assign(coded.begin() + k, coded.end());
     return static_cast<int>(parity.size()) == nroots;
 }
@@ -490,19 +497,18 @@ bool rs_decode_short(std::vector<uint8_t>& data_and_parity, int data_len, int nr
         static_cast<int>(data_and_parity.size()) != data_len + nroots)
         return false;
     const int k = 255 - nroots;
+    const int n = data_len + nroots;
     std::vector<uint8_t> work(255, 0);
-    for (int i = 0; i < data_len; ++i)
-        work[static_cast<size_t>(i)] = data_and_parity[static_cast<size_t>(i)];
-    for (int i = 0; i < nroots; ++i)
-        work[static_cast<size_t>(k + i)] = data_and_parity[static_cast<size_t>(data_len + i)];
+    for (int i = 0; i < n; ++i)
+        work[static_cast<size_t>(255 - n + i)] = data_and_parity[static_cast<size_t>(i)];
     std::vector<uint8_t> decoded;
     {
         std::lock_guard<std::mutex> lock(rs_mutex());
-        if (!decoder_for(nroots).decode(work, decoded))
+        if (!decoder_for(nroots, kIl2pFcr).decode(work, decoded))
             return false;
     }
     for (int i = 0; i < data_len; ++i)
-        data_and_parity[static_cast<size_t>(i)] = decoded[static_cast<size_t>(i)];
+        data_and_parity[static_cast<size_t>(i)] = decoded[static_cast<size_t>(k - data_len + i)];
     return true;
 }
 

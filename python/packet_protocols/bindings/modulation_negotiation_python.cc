@@ -127,6 +127,14 @@ void bind_modulation_negotiation(py::module& m)
              py::arg("data"),
              "Handle a received negotiation KISS command and payload")
 
+        .def("note_missed_control_frame",
+             &modulation_negotiation::note_missed_control_frame,
+             "Record a lost feedback or negotiation frame")
+
+        .def("get_missed_control_frames",
+             &modulation_negotiation::get_missed_control_frames,
+             "Consecutive missed feedback or negotiation frames")
+
         ;
 
     py::enum_<::gr::packet_protocols::negotiation_msg_type_t>(m, "negotiation_msg_type_t")

@@ -208,12 +208,85 @@ class qa_adaptive_rate_control(gr_unittest.TestCase):
         initial_mode = rate_control.get_modulation_mode()
         
         # Update with excellent quality
-        rate_control.update_quality(snr_db=25.0, ber=0.0001, quality_score=0.95)
-        
+        for _ in range(12):
+            rate_control.update_quality(snr_db=25.0, ber=0.0001, quality_score=0.95)
+
         # Mode may have changed to higher rate
         final_mode = rate_control.get_modulation_mode()
         # Should be same or higher rate mode
         self.assertIsNotNone(final_mode)
+        self.assertNotEqual(final_mode, initial_mode)
+
+    def test_update_quality_respects_supported_modes_on_2m(self):
+        if not _has_bindings:
+            self.skipTest("adaptive_rate_control bindings not available")
+        allowed = [
+            modulation_mode_t.MODE_2FSK,
+            modulation_mode_t.MODE_4FSK,
+            modulation_mode_t.MODE_8FSK,
+            modulation_mode_t.MODE_16FSK,
+            modulation_mode_t.MODE_BPSK,
+            modulation_mode_t.MODE_QPSK,
+            modulation_mode_t.MODE_8PSK,
+            modulation_mode_t.MODE_QAM16,
+            modulation_mode_t.MODE_QAM64_6250,
+        ]
+        rate_control = adaptive_rate_control(
+            initial_mode=modulation_mode_t.MODE_2FSK,
+            enable_adaptation=True,
+            hysteresis_db=1.0,
+        )
+        rate_control.set_supported_modes(allowed)
+        unconstrained = adaptive_rate_control(
+            initial_mode=modulation_mode_t.MODE_2FSK
+        ).recommend_mode(40.0, 0.00001)
+        self.assertNotIn(unconstrained, allowed)
+        for _ in range(20):
+            rate_control.update_quality(40.0, 0.00001, 0.99)
+        self.assertIn(rate_control.get_modulation_mode(), allowed)
+        self.assertEqual(rate_control.get_recommended_mode(), modulation_mode_t.MODE_QAM64_6250)
+        self.assertNotEqual(rate_control.get_modulation_mode(), modulation_mode_t.MODE_QAM256)
+
+    def test_receiver_quality_update_does_not_switch_when_local_switching_disabled(self):
+        if not _has_bindings:
+            self.skipTest("adaptive_rate_control bindings not available")
+        rate_control = adaptive_rate_control(
+            initial_mode=modulation_mode_t.MODE_2FSK, enable_adaptation=True
+        )
+        rate_control.set_local_switching_enabled(False)
+        rate_control.update_quality(40.0, 0.00001, 0.99)
+        self.assertEqual(rate_control.get_modulation_mode(), modulation_mode_t.MODE_2FSK)
+        self.assertNotEqual(rate_control.get_recommended_mode(), modulation_mode_t.MODE_2FSK)
+
+    def test_fading_uses_averaged_snr_and_does_not_jump_straight_to_2fsk(self):
+        if not _has_bindings:
+            self.skipTest("adaptive_rate_control bindings not available")
+        rate_control = adaptive_rate_control(
+            initial_mode=modulation_mode_t.MODE_QAM16,
+            enable_adaptation=True,
+            hysteresis_db=1.0,
+        )
+        rate_control.set_supported_modes(
+            [
+                modulation_mode_t.MODE_2FSK,
+                modulation_mode_t.MODE_4FSK,
+                modulation_mode_t.MODE_8FSK,
+                modulation_mode_t.MODE_16FSK,
+                modulation_mode_t.MODE_BPSK,
+                modulation_mode_t.MODE_QPSK,
+                modulation_mode_t.MODE_8PSK,
+                modulation_mode_t.MODE_QAM16,
+                modulation_mode_t.MODE_QAM64_6250,
+            ]
+        )
+        for _ in range(8):
+            rate_control.update_quality(22.0, 0.0001, 0.9)
+        rate_control.set_modulation_mode(modulation_mode_t.MODE_QAM16)
+        before = rate_control.get_data_rate()
+        rate_control.update_quality(12.0, 0.002, 0.5)
+        mode = rate_control.get_modulation_mode()
+        self.assertNotEqual(mode, modulation_mode_t.MODE_2FSK)
+        self.assertLessEqual(rate_control.get_data_rate(), before)
 
     def test_data_flow(self):
         if not _has_bindings:

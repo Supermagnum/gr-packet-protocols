@@ -121,6 +121,36 @@ class PACKET_PROTOCOLS_API adaptive_rate_control : virtual public gr::sync_block
   virtual void update_quality(float snr_db, float ber, float quality_score) = 0;
 
   /*!
+   * \brief Restrict recommendations and adaptation to this mode list.
+   *
+   * An empty list means every mode allowed by the Tier 4 setting.
+   */
+  virtual void set_supported_modes(const std::vector<modulation_mode_t>& modes) = 0;
+
+  /*!
+   * \brief Modes currently allowed for adaptation.
+   */
+  virtual std::vector<modulation_mode_t> get_supported_modes() const = 0;
+
+  /*!
+   * \brief Enable or disable local mode switching from update_quality().
+   *
+   * When disabled, update_quality() only records and averages metrics.
+   * The active mode then changes only through set_modulation_mode().
+   */
+  virtual void set_local_switching_enabled(bool enabled) = 0;
+
+  /*!
+   * \brief Recommended mode from the averaged quality metrics.
+   */
+  virtual modulation_mode_t get_recommended_mode() const = 0;
+
+  /*!
+   * \brief Averaged SNR in dB from recent update_quality() calls.
+   */
+  virtual float get_averaged_snr_db() const = 0;
+
+  /*!
    * \brief Get recommended modulation mode based on quality
    * \param snr_db Current SNR in dB
    * \param ber Current BER
@@ -142,6 +172,11 @@ class PACKET_PROTOCOLS_API adaptive_rate_control : virtual public gr::sync_block
    * \brief Get data rate for current mode (bits per second)
    */
   virtual int get_data_rate() const = 0;
+
+  /*!
+   * \brief Data rate in bits per second for a modulation mode.
+   */
+  virtual int get_data_rate_for_mode(modulation_mode_t mode) const = 0;
 };
 
 } // namespace packet_protocols

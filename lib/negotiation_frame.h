@@ -9,14 +9,22 @@
 
 #include <gnuradio/packet_protocols/adaptive_rate_control.h>
 #include <gnuradio/packet_protocols/modulation_negotiation.h>
+#include <cstdint>
 #include <string>
 #include <vector>
 
 namespace gr {
 namespace packet_protocols {
 
+// All negotiation payloads end with a CRC-16 using the AX.25 FCS polynomial.
+// Decode functions reject a frame whose CRC does not match.
+
+uint16_t negotiation_crc16(const uint8_t* data, size_t length);
+std::vector<uint8_t> append_negotiation_crc(std::vector<uint8_t> frame);
+bool strip_negotiation_crc(const uint8_t* data, size_t length, std::vector<uint8_t>& payload);
+
 // Encode negotiation request frame
-// Format: [station_id_len(1)][station_id][proposed_mode(1)][num_modes(1)][modes...]
+// Format: [station_id_len(1)][station_id][proposed_mode(1)][num_modes(1)][modes...][crc_lo][crc_hi]
 std::vector<uint8_t> encode_negotiation_request(const std::string& station_id,
                                                  modulation_mode_t proposed_mode,
                                                  const std::vector<modulation_mode_t>& supported_modes);

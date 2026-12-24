@@ -78,6 +78,12 @@ target_include_directories(
   test_rs_single_symbol_flip PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../include)
 add_test(NAME packet_protocols_rs_single_symbol_flip COMMAND test_rs_single_symbol_flip)
 
+add_executable(test_il2p_spec_vectors test_il2p_spec_vectors.cc)
+target_include_directories(
+  test_il2p_spec_vectors PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../include)
+target_link_libraries(test_il2p_spec_vectors gnuradio-packet_protocols)
+add_test(NAME packet_protocols_il2p_spec_vectors COMMAND test_il2p_spec_vectors)
+
 ########################################################################
 # Print summary
 ########################################################################

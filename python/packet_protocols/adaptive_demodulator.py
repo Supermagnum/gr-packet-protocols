@@ -359,6 +359,35 @@ class training_bit_strip(gr.basic_block):
         return produced
 
 
+class gfsk_channel_demod(gr.hier_block2):
+    """2FSK receiver with a channel filter before the FM discriminator.
+
+    Stock gfsk_demod has no channel filter. At 16 samples/symbol the IQ sample
+    bandwidth is far wider than the 2FSK signal, so wideband noise reaches the
+    discriminator and FX.25 frames are lost even when Eb/N0 is high. The filter
+    keeps the GFSK spectrum and rejects the extra noise.
+    """
+
+    def __init__(self, samples_per_symbol, sample_rate, sensitivity=1.0, baud=1200.0):
+        gr.hier_block2.__init__(
+            self,
+            "gfsk_channel_demod",
+            gr.io_signature(1, 1, gr.sizeof_gr_complex),
+            gr.io_signature(1, 1, gr.sizeof_char),
+        )
+        sps = max(2, int(round(samples_per_symbol)))
+        deviation_hz = abs(float(sensitivity)) * float(sample_rate) / (2.0 * math.pi)
+        cutoff_hz = min(0.45 * float(sample_rate), deviation_hz + 2.0 * float(baud))
+        cutoff_hz = max(cutoff_hz, 1.5 * float(baud))
+        trans_hz = max(200.0, 0.25 * cutoff_hz)
+        if cutoff_hz + trans_hz >= 0.5 * float(sample_rate):
+            trans_hz = max(100.0, 0.5 * float(sample_rate) - cutoff_hz - 1.0)
+        taps = filter.firdes.low_pass(1.0, float(sample_rate), cutoff_hz, trans_hz)
+        self.chan = filter.fir_filter_ccf(1, taps)
+        self.demod = digital.gfsk_demod(samples_per_symbol=sps, sensitivity=sensitivity)
+        self.connect(self, self.chan, self.demod, self)
+
+
 class fsk_bit_demod(gr.hier_block2):
     """FSK demodulator that removes the modulator training prefix."""
 
@@ -511,6 +540,9 @@ class adaptive_demodulator(gr.hier_block2):
         self.d_rate_control = rate_control
         self.d_sample_rate = float(sample_rate)
         self.d_fixed_mode = bool(fixed_mode)
+        # The receiver reports quality. Mode changes happen only after negotiation.
+        if hasattr(rate_control, "set_local_switching_enabled"):
+            rate_control.set_local_switching_enabled(False)
         self.d_snr = iq_snr_estimator(rate_control)
         self.d_demod_blocks = {}
         self.d_mode_to_index = {}
@@ -534,7 +566,9 @@ class adaptive_demodulator(gr.hier_block2):
                 pp.MODE_2FSK,
                 fsk_bit_demod(
                     resample_from_common(
-                        digital.gfsk_demod(samples_per_symbol=4, sensitivity=1.0), 1200, sr
+                        gfsk_channel_demod(4, 4800.0, 1.0, MODE_BAUD["MODE_2FSK"]),
+                        1200,
+                        sr,
                     )
                 ),
             )
@@ -542,7 +576,9 @@ class adaptive_demodulator(gr.hier_block2):
             add(
                 pp.MODE_2FSK,
                 fsk_bit_demod(
-                    digital.gfsk_demod(samples_per_symbol=gfsk_sps, sensitivity=1.0)
+                    gfsk_channel_demod(
+                        gfsk_sps, sr, 1.0, MODE_BAUD["MODE_2FSK"]
+                    )
                 ),
             )
         for arity, mode in ((4, pp.MODE_4FSK), (8, pp.MODE_8FSK), (16, pp.MODE_16FSK)):
@@ -611,5 +647,6 @@ class adaptive_demodulator(gr.hier_block2):
         snr = self.get_snr_db()
         if quality_score is None:
             quality_score = min(1.0, max(0.0, (snr - 5.0) / 25.0))
+        # Record quality only. A two-station link changes mode through negotiation.
         self.d_rate_control.update_quality(snr, ber, quality_score)
         return snr

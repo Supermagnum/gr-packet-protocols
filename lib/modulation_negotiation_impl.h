@@ -48,6 +48,8 @@ class modulation_negotiation_impl : public modulation_negotiation {
   float d_remote_quality{ 0.0f };
   bool d_have_remote_quality{ false };
   bool d_awaiting_ack{ false };
+  int d_missed_control_frames{ 0 };
+  int d_fallback_limit{ 3 };
 
  public:
   modulation_negotiation_impl(const std::string& station_id,
@@ -67,7 +69,9 @@ class modulation_negotiation_impl : public modulation_negotiation {
   std::vector<modulation_mode_t> get_supported_modes() const override;
   
   // Handle received negotiation frame
-  void handle_negotiation_frame(uint8_t command, const uint8_t* data, size_t length);
+  void handle_negotiation_frame(uint8_t command, const uint8_t* data, size_t length) override;
+  void note_missed_control_frame() override;
+  int get_missed_control_frames() const override;
   
   // Set callback for sending KISS frames
   void set_kiss_frame_sender(std::function<void(uint8_t, const std::vector<uint8_t>&)> callback) override;
@@ -80,6 +84,11 @@ class modulation_negotiation_impl : public modulation_negotiation {
   
   // Check for mode changes and trigger negotiation if needed
   void check_mode_change();
+
+  void apply_negotiated_mode(modulation_mode_t mode);
+  void fallback_to_2fsk();
+  void note_good_control_frame();
+  void check_negotiation_timeout();
 };
 
 } // namespace packet_protocols

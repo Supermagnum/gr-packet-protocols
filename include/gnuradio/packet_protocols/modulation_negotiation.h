@@ -127,6 +127,19 @@ class PACKET_PROTOCOLS_API modulation_negotiation : virtual public gr::sync_bloc
    * \brief Handle a received negotiation KISS command and payload
    */
   virtual void handle_negotiation_frame(uint8_t command, const uint8_t* data, size_t length) = 0;
+
+  /*!
+   * \brief Record a lost feedback or negotiation frame and fall back if needed.
+   *
+   * After repeated losses both ends return to MODE_2FSK. A later completed
+   * negotiation can raise the mode again.
+   */
+  virtual void note_missed_control_frame() = 0;
+
+  /*!
+   * \brief Number of consecutive missed feedback or negotiation frames.
+   */
+  virtual int get_missed_control_frames() const = 0;
 };
 
 } // namespace packet_protocols

@@ -38,7 +38,14 @@ adaptive_rate_control_impl::adaptive_rate_control_impl(modulation_mode_t initial
       d_hysteresis_db(hysteresis_db),
       d_enable_tier4(enable_tier4),
       d_last_snr_db(0.0f),
-      d_last_mode(initial_mode) {
+      d_last_mode(initial_mode),
+      d_local_switching_enabled(true),
+      d_have_average(false),
+      d_avg_snr_db(0.0f),
+      d_avg_ber(0.0f),
+      d_avg_quality(0.0f),
+      d_up_votes(0),
+      d_recommended_mode(initial_mode) {
   // Validate initial mode - reject Tier 4 if disabled
   if (is_tier4_mode(initial_mode) && !d_enable_tier4) {
     d_current_mode = modulation_mode_t::MODE_2FSK;  // Fallback to default
@@ -188,44 +195,167 @@ void adaptive_rate_control_impl::set_tier4_enabled(bool enabled) {
   }
 }
 
+std::vector<modulation_mode_t> adaptive_rate_control_impl::allowed_modes_locked() const {
+  if (!d_supported_modes.empty()) {
+    return d_supported_modes;
+  }
+  std::vector<modulation_mode_t> modes = {
+      modulation_mode_t::MODE_2FSK,        modulation_mode_t::MODE_4FSK,
+      modulation_mode_t::MODE_8FSK,        modulation_mode_t::MODE_16FSK,
+      modulation_mode_t::MODE_BPSK,        modulation_mode_t::MODE_QPSK,
+      modulation_mode_t::MODE_8PSK,        modulation_mode_t::MODE_QAM16,
+      modulation_mode_t::MODE_QAM64_6250,  modulation_mode_t::MODE_QAM64_12500,
+      modulation_mode_t::MODE_QAM256,      modulation_mode_t::MODE_BPSK_12500,
+      modulation_mode_t::MODE_QPSK_12500,  modulation_mode_t::MODE_8PSK_12500,
+      modulation_mode_t::MODE_QAM16_12500};
+  if (d_enable_tier4) {
+    modes.push_back(modulation_mode_t::MODE_SOQPSK_1M);
+    modes.push_back(modulation_mode_t::MODE_SOQPSK_5M);
+    modes.push_back(modulation_mode_t::MODE_SOQPSK_10M);
+    modes.push_back(modulation_mode_t::MODE_SOQPSK_20M);
+    modes.push_back(modulation_mode_t::MODE_SOQPSK_40M);
+  }
+  return modes;
+}
+
+int adaptive_rate_control_impl::data_rate_for(modulation_mode_t mode) const {
+  auto it = d_mode_data_rates.find(mode);
+  if (it != d_mode_data_rates.end()) {
+    return it->second;
+  }
+  return 1200;
+}
+
+modulation_mode_t adaptive_rate_control_impl::step_up_one(
+    modulation_mode_t current, modulation_mode_t ceiling) const {
+  int current_rate = data_rate_for(current);
+  int ceiling_rate = data_rate_for(ceiling);
+  modulation_mode_t next = current;
+  int next_rate = current_rate;
+  bool found = false;
+  for (auto mode : allowed_modes_locked()) {
+    int rate = data_rate_for(mode);
+    if (rate > current_rate && rate <= ceiling_rate) {
+      if (!found || rate < next_rate) {
+        next = mode;
+        next_rate = rate;
+        found = true;
+      }
+    }
+  }
+  return found ? next : current;
+}
+
+void adaptive_rate_control_impl::set_supported_modes(
+    const std::vector<modulation_mode_t>& modes) {
+  std::lock_guard<std::mutex> lock(d_mutex);
+  d_supported_modes = modes;
+}
+
+std::vector<modulation_mode_t> adaptive_rate_control_impl::get_supported_modes() const {
+  std::lock_guard<std::mutex> lock(d_mutex);
+  return d_supported_modes;
+}
+
+void adaptive_rate_control_impl::set_local_switching_enabled(bool enabled) {
+  std::lock_guard<std::mutex> lock(d_mutex);
+  d_local_switching_enabled = enabled;
+}
+
+modulation_mode_t adaptive_rate_control_impl::get_recommended_mode() const {
+  std::lock_guard<std::mutex> lock(d_mutex);
+  return d_recommended_mode;
+}
+
+float adaptive_rate_control_impl::get_averaged_snr_db() const {
+  std::lock_guard<std::mutex> lock(d_mutex);
+  return d_have_average ? d_avg_snr_db : d_last_snr_db;
+}
+
 void adaptive_rate_control_impl::update_quality(float snr_db, float ber,
                                                   float quality_score) {
-  if (!d_adaptation_enabled) {
-    return;
-  }
-
   std::lock_guard<std::mutex> lock(d_mutex);
 
   d_last_snr_db = snr_db;
-
-  // Get current mode thresholds
-  auto current_thresholds = get_thresholds(d_current_mode);
-
-  // Check if we should switch to a higher rate mode
-  if (snr_db > (current_thresholds.snr_max_dB + d_hysteresis_db) &&
-      ber < current_thresholds.ber_max && quality_score > current_thresholds.quality_min) {
-    // Try to find a higher rate mode
-    modulation_mode_t recommended = recommend_mode(snr_db, ber);
-    if (recommended != d_current_mode) {
-      d_last_mode = d_current_mode;
-      d_current_mode = recommended;
-    }
+  if (!d_have_average) {
+    d_avg_snr_db = snr_db;
+    d_avg_ber = ber;
+    d_avg_quality = quality_score;
+    d_have_average = true;
+  } else {
+    d_avg_snr_db = 0.7f * d_avg_snr_db + 0.3f * snr_db;
+    d_avg_ber = 0.7f * d_avg_ber + 0.3f * ber;
+    d_avg_quality = 0.7f * d_avg_quality + 0.3f * quality_score;
   }
-  // Check if we should switch to a lower rate mode (more robust)
-  else if (snr_db < (current_thresholds.snr_min_dB - d_hysteresis_db) ||
-           ber > current_thresholds.ber_max ||
-           quality_score < (current_thresholds.quality_min - 0.2f)) {
-    // Try to find a more robust mode
-    modulation_mode_t recommended = recommend_mode(snr_db, ber);
-    if (recommended != d_current_mode) {
-      d_last_mode = d_current_mode;
-      d_current_mode = recommended;
+
+  auto allowed = allowed_modes_locked();
+  d_recommended_mode = recommend_mode_among(d_avg_snr_db, d_avg_ber, allowed);
+
+  if (!d_adaptation_enabled || !d_local_switching_enabled) {
+    return;
+  }
+
+  auto current_thresholds = get_thresholds(d_current_mode);
+  int current_rate = data_rate_for(d_current_mode);
+  int recommended_rate = data_rate_for(d_recommended_mode);
+
+  bool must_step_down =
+      d_avg_snr_db < (current_thresholds.snr_min_dB - d_hysteresis_db) ||
+      d_avg_ber > current_thresholds.ber_max ||
+      d_avg_quality < (current_thresholds.quality_min - 0.2f) ||
+      recommended_rate < current_rate;
+
+  if (must_step_down) {
+    d_up_votes = 0;
+    std::vector<modulation_mode_t> down_modes;
+    for (auto mode : allowed) {
+      if (data_rate_for(mode) < current_rate)
+        down_modes.push_back(mode);
     }
+    modulation_mode_t next = d_current_mode;
+    if (!down_modes.empty())
+      next = recommend_mode_among(d_avg_snr_db, d_avg_ber, down_modes);
+    if (data_rate_for(next) >= current_rate && !down_modes.empty()) {
+      next = down_modes.front();
+      int lowest = data_rate_for(next);
+      for (auto mode : down_modes) {
+        int rate = data_rate_for(mode);
+        if (rate < lowest) {
+          lowest = rate;
+          next = mode;
+        }
+      }
+    }
+    if (next != d_current_mode) {
+      d_last_mode = d_current_mode;
+      d_current_mode = next;
+    }
+    return;
+  }
+
+  if (recommended_rate > current_rate &&
+      d_avg_snr_db > (current_thresholds.snr_max_dB + d_hysteresis_db) &&
+      d_avg_ber < current_thresholds.ber_max &&
+      d_avg_quality > current_thresholds.quality_min) {
+    d_up_votes += 1;
+    if (d_up_votes >= 3) {
+      modulation_mode_t next = step_up_one(d_current_mode, d_recommended_mode);
+      if (next != d_current_mode) {
+        d_last_mode = d_current_mode;
+        d_current_mode = next;
+      }
+      d_up_votes = 0;
+    }
+  } else {
+    d_up_votes = 0;
   }
 }
 
 modulation_mode_t adaptive_rate_control_impl::recommend_mode(float snr_db,
                                                                float ber) const {
+  if (!d_supported_modes.empty()) {
+    return recommend_mode_among(snr_db, ber, d_supported_modes);
+  }
   // Find the highest rate mode that meets the quality requirements
   modulation_mode_t best_mode = modulation_mode_t::MODE_2FSK;
   int best_rate = 0;
@@ -273,12 +403,8 @@ modulation_mode_t adaptive_rate_control_impl::recommend_mode(float snr_db,
 
 modulation_mode_t adaptive_rate_control_impl::recommend_mode_among(
     float snr_db, float ber, const std::vector<modulation_mode_t>& allowed) const {
-  modulation_mode_t unconstrained = recommend_mode(snr_db, ber);
   if (allowed.empty()) {
-    return unconstrained;
-  }
-  if (std::find(allowed.begin(), allowed.end(), unconstrained) != allowed.end()) {
-    return unconstrained;
+    return recommend_mode(snr_db, ber);
   }
 
   modulation_mode_t best_mode = allowed.front();
@@ -323,6 +449,11 @@ int adaptive_rate_control_impl::get_data_rate() const {
     return it->second;
   }
   return 1200;  // Default rate
+}
+
+int adaptive_rate_control_impl::get_data_rate_for_mode(modulation_mode_t mode) const {
+  std::lock_guard<std::mutex> lock(d_mutex);
+  return data_rate_for(mode);
 }
 
 rate_thresholds_t adaptive_rate_control_impl::get_thresholds(

@@ -79,19 +79,7 @@ int modulation_negotiation_impl::work(int noutput_items,
 
   // Check for negotiation timeout and automatic negotiation
   std::lock_guard<std::recursive_mutex> lock(d_mutex);
-  if (d_negotiating) {
-      auto now = std::chrono::steady_clock::now();
-      auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
-                       now.time_since_epoch())
-                       .count() -
-                   d_negotiation_start_time;
-      if (elapsed > static_cast<long long>(d_negotiation_timeout_ms)) {
-      // Negotiation timeout - revert to previous mode
-      d_negotiating = false;
-      d_awaiting_ack = false;
-      d_pending_mode = d_negotiated_mode;
-    }
-  }
+  check_negotiation_timeout();
   
   // Check for automatic negotiation triggers
   if (d_auto_negotiation_enabled && d_rate_control && !d_negotiating) {
@@ -101,9 +89,27 @@ int modulation_negotiation_impl::work(int noutput_items,
   return noutput_items;
 }
 
+void modulation_negotiation_impl::check_negotiation_timeout()
+{
+  if (!d_negotiating)
+    return;
+  auto now = std::chrono::steady_clock::now();
+  auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
+                   now.time_since_epoch())
+                   .count() -
+               d_negotiation_start_time;
+  if (elapsed > static_cast<long long>(d_negotiation_timeout_ms)) {
+    d_negotiating = false;
+    d_awaiting_ack = false;
+    d_pending_mode = d_negotiated_mode;
+    note_missed_control_frame();
+  }
+}
+
 void modulation_negotiation_impl::initiate_negotiation(
     const std::string& remote_station_id, modulation_mode_t proposed_mode) {
   std::lock_guard<std::recursive_mutex> lock(d_mutex);
+  check_negotiation_timeout();
 
   // Check if proposed mode is supported
   bool mode_supported =
@@ -142,15 +148,54 @@ bool modulation_negotiation_impl::is_negotiating() const {
 void modulation_negotiation_impl::send_quality_feedback(
     const std::string& remote_station_id, float snr_db, float ber,
     float quality_score) {
+  {
+    std::lock_guard<std::recursive_mutex> lock(d_mutex);
+    check_negotiation_timeout();
+  }
   // Encode and send quality feedback frame
   std::vector<uint8_t> frame_data = encode_quality_feedback(
       d_station_id, snr_db, ber, quality_score);
   send_kiss_frame(KISS_CMD_QUALITY_FB, frame_data);
 }
 
+void modulation_negotiation_impl::apply_negotiated_mode(modulation_mode_t mode)
+{
+  d_negotiated_mode = mode;
+  d_pending_mode = mode;
+  if (d_rate_control)
+    d_rate_control->set_modulation_mode(mode);
+}
+
+void modulation_negotiation_impl::fallback_to_2fsk()
+{
+  apply_negotiated_mode(modulation_mode_t::MODE_2FSK);
+  d_negotiating = false;
+  d_awaiting_ack = false;
+}
+
+void modulation_negotiation_impl::note_good_control_frame()
+{
+  d_missed_control_frames = 0;
+}
+
+void modulation_negotiation_impl::note_missed_control_frame()
+{
+  std::lock_guard<std::recursive_mutex> lock(d_mutex);
+  d_missed_control_frames += 1;
+  if (d_missed_control_frames >= d_fallback_limit)
+    fallback_to_2fsk();
+}
+
+int modulation_negotiation_impl::get_missed_control_frames() const
+{
+  std::lock_guard<std::recursive_mutex> lock(d_mutex);
+  return d_missed_control_frames;
+}
+
 void modulation_negotiation_impl::handle_negotiation_frame(uint8_t command,
                                                             const uint8_t* data, size_t length) {
   std::lock_guard<std::recursive_mutex> lock(d_mutex);
+  check_negotiation_timeout();
   
   switch (command) {
     case KISS_CMD_NEG_REQ: {
@@ -161,6 +206,7 @@ void modulation_negotiation_impl::handle_negotiation_frame(uint8_t command,
       
       if (decode_negotiation_request(data, length, remote_id, proposed_mode,
                                      remote_supported_modes)) {
+        note_good_control_frame();
         // Check if proposed mode is supported
         bool mode_supported = std::find(d_supported_modes.begin(), d_supported_modes.end(),
                                         proposed_mode) != d_supported_modes.end();
@@ -190,6 +236,10 @@ void modulation_negotiation_impl::handle_negotiation_frame(uint8_t command,
               encode_negotiation_response(d_station_id, false, d_negotiated_mode);
           send_kiss_frame(KISS_CMD_NEG_RESP, resp_data);
         }
+      } else {
+        d_missed_control_frames += 1;
+        if (d_missed_control_frames >= d_fallback_limit)
+          fallback_to_2fsk();
       }
       break;
     }
@@ -201,13 +251,11 @@ void modulation_negotiation_impl::handle_negotiation_frame(uint8_t command,
       modulation_mode_t negotiated_mode;
       
       if (decode_negotiation_response(data, length, remote_id, accepted, negotiated_mode)) {
+        note_good_control_frame();
         if (accepted) {
-          d_pending_mode = negotiated_mode;
-          d_negotiated_mode = negotiated_mode;
           d_negotiated_modes[remote_id] = negotiated_mode;
           d_negotiating = false;
-          if (d_rate_control)
-            d_rate_control->set_modulation_mode(negotiated_mode);
+          apply_negotiated_mode(negotiated_mode);
 
           std::vector<uint8_t> ack_data = encode_mode_change(d_station_id, negotiated_mode);
           send_kiss_frame(KISS_CMD_NEG_ACK, ack_data);
@@ -216,6 +264,10 @@ void modulation_negotiation_impl::handle_negotiation_frame(uint8_t command,
           d_negotiating = false;
           d_pending_mode = d_negotiated_mode;
         }
+      } else {
+        d_missed_control_frames += 1;
+        if (d_missed_control_frames >= d_fallback_limit)
+          fallback_to_2fsk();
       }
       break;
     }
@@ -226,13 +278,15 @@ void modulation_negotiation_impl::handle_negotiation_frame(uint8_t command,
       modulation_mode_t new_mode;
 
       if (decode_mode_change(data, length, remote_id, new_mode)) {
-        d_negotiated_mode = new_mode;
-        d_pending_mode = new_mode;
+        note_good_control_frame();
         d_negotiated_modes[remote_id] = new_mode;
         d_negotiating = false;
         d_awaiting_ack = false;
-        if (d_rate_control)
-          d_rate_control->set_modulation_mode(new_mode);
+        apply_negotiated_mode(new_mode);
+      } else {
+        d_missed_control_frames += 1;
+        if (d_missed_control_frames >= d_fallback_limit)
+          fallback_to_2fsk();
       }
       break;
     }
@@ -242,24 +296,44 @@ void modulation_negotiation_impl::handle_negotiation_frame(uint8_t command,
       float snr_db, ber, quality_score;
 
       if (decode_quality_feedback(data, length, remote_id, snr_db, ber, quality_score)) {
+        note_good_control_frame();
         d_remote_station_id = remote_id;
         d_remote_snr_db = snr_db;
         d_remote_ber = ber;
         d_remote_quality = quality_score;
         d_have_remote_quality = true;
         if (d_rate_control) {
-          // update_quality may move the local rate controller to an unconstrained
-          // mode. Keep the transmitter on the negotiated mode until both ends ACK.
+          // Record quality only. The transmitter stays on the negotiated mode
+          // until both ends complete a negotiation.
           d_rate_control->update_quality(snr_db, ber, quality_score);
-          modulation_mode_t recommended = d_rate_control->recommend_mode_among(
-              snr_db, ber, d_supported_modes);
-          if (recommended != d_negotiated_mode && !d_negotiating) {
-            d_rate_control->set_modulation_mode(d_negotiated_mode);
-            initiate_negotiation(remote_id, recommended);
-          } else {
-            d_rate_control->set_modulation_mode(d_negotiated_mode);
+          modulation_mode_t recommended = d_rate_control->get_recommended_mode();
+          modulation_mode_t proposed = recommended;
+          int rec_rate = d_rate_control->get_data_rate_for_mode(recommended);
+          int cur_rate = d_rate_control->get_data_rate_for_mode(d_negotiated_mode);
+          if (rec_rate > cur_rate) {
+            // Step up one supported mode at a time.
+            proposed = d_negotiated_mode;
+            int best = cur_rate;
+            bool found = false;
+            for (auto mode : d_supported_modes) {
+              int rate = d_rate_control->get_data_rate_for_mode(mode);
+              if (rate > cur_rate && rate <= rec_rate && (!found || rate < best || proposed == d_negotiated_mode)) {
+                proposed = mode;
+                best = rate;
+                found = true;
+              }
+            }
+            if (!found)
+              proposed = d_negotiated_mode;
+          }
+          if (proposed != d_negotiated_mode && !d_negotiating) {
+            initiate_negotiation(remote_id, proposed);
           }
         }
+      } else {
+        d_missed_control_frames += 1;
+        if (d_missed_control_frames >= d_fallback_limit)
+          fallback_to_2fsk();
       }
       break;
     }
@@ -289,6 +363,8 @@ void modulation_negotiation_impl::set_auto_negotiation_enabled(bool enabled,
   d_rate_control = rate_control;
   if (rate_control) {
     d_last_monitored_mode = rate_control->get_modulation_mode();
+    rate_control->set_supported_modes(d_supported_modes);
+    rate_control->set_local_switching_enabled(!enabled);
   }
 }
 
