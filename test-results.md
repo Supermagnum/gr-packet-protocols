@@ -2,7 +2,7 @@
 
 This file summarizes how tests are organized per branch, what was executed in a representative verification pass, and how to reproduce full automated runs. GNU Radio **main** (3.10) and **gnuradio4** (4.x) branches use separate CMake trees and must not share assumptions about APIs or loaders.
 
-Last verification note recorded here: **2026-12-23** (workspace toolchain; see §3 and §7).
+Last verification note recorded here: **2026-12-24** (workspace toolchain; see §3 and §7). Earlier figures recorded before the protocol fixes were invalid and are replaced in §7.
 
 ---
 
@@ -129,12 +129,14 @@ Configure-stage **`cmake/gr_python_matches_headers.py`** compares **`gnuradio4::
 ## 6. Re-run checklist before release
 
 - [x] **`main`**: GNU Radio 3 CTest records live on the **`main`** branch. §5 is a historical scheduler note. IL2P is no longer HDLC-framed.
-- [x] **`gnuradio4`**: Full **`ctest`** against **`/opt/gnuradio4-gcc`** with **GCC 14+**. §3.2 records the May 2026 **13 / 13** run. §7 records the 2026-12-23 run (**11** passed, including **`qa_FxIl2pPublished`**).
+- [x] **`gnuradio4`**: Full **`ctest`** against **`/opt/gnuradio4-gcc`** with **GCC 14+**. §3.2 records the May 2026 **13 / 13** run. §7 records the 2026-12-24 run (**12** passed, including **`qa_FxIl2pPublished`** and **`qa_Il2pSpecVectors`**).
 - [x] **`RS_GOLDEN_SHA256`** refreshed for the current Karn encoder output (§5).
 
 ---
 
-## 7. Verification run on 2026-12-23
+## 7. Verification run on 2026-12-24
+
+Earlier verification figures in this section were invalid and are replaced here.
 
 ### 7.1 Branch `gnuradio4`
 
@@ -150,13 +152,12 @@ ctest --output-on-failure
 
 | Item | Result |
 |------|--------|
-| `ctest` | 11 passed, 0 failed, 0 skipped |
+| `ctest` | 12 passed, 0 failed, 0 skipped |
 
-Baseline before these fixes: `ctest` 10/10. `qa_FxIl2pPublished` is the added test.
+Baseline before these fixes: `ctest` 10/10. `qa_FxIl2pPublished` and `qa_Il2pSpecVectors` are included in the 12.
+
+This branch did not run an IQ link-budget simulation.
 
 ### 7.2 Branch `main`
 
 The **`main`** Python QA, scapy, and IQ simulation runs are recorded on the **`main`** branch. This GNU Radio 4 tree does not run those GNU Radio 3 tests.
-
-The GNU Radio 4 verification above was repeated on 2026-12-23 after the protocol fixes: `ctest` 11 passed, 0 failed, 0 skipped.
-

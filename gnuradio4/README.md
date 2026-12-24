@@ -26,8 +26,6 @@ Authoritative runbooks, host pitfalls, and verification notes: **[../test-result
 
 Contributor and agent handoff (branch boundaries, completed scope, known limits): **[../HANDOFF.md](../HANDOFF.md)**.
 
-At this stage the codebase is **correct**, **tested**, and **documented**. The next work would only start if a new requirement comes in—for example GR4 Python bindings maturing enough to warrant a native IQ chain test, or a new protocol being added.
-
 ## FX.25 and IL2P framing
 
 ``encodeFx25Bytes`` / ``decodeFx25Bytes`` use the published FX.25 format: a 64-bit correlation tag

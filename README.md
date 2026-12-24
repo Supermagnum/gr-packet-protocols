@@ -56,9 +56,9 @@ This is offering complete packet radio protocol support for GNU Radio applicatio
 
 ## Status
 
-This checkout is branch `gnuradio4`. It did not run the IQ link-budget simulation, the stepped SNR adaptation sweep, fading adaptation, 3 cm weather adaptation, or lost and corrupted negotiation-frame IQ runs.
+This checkout is branch `gnuradio4`. It did not run the IQ link-budget simulation, the stepped SNR adaptation sweep, fading adaptation, 3 cm weather adaptation, lost and corrupted negotiation-frame IQ runs, or end-to-end dual-hop decode and re-encode.
 
-Those IQ runs were executed on branch `main`. The recorded path under test was Handheld 1 <-> Station A <-- 100 km backbone --> Station B <-> Handheld 2. Results, including adaptation failures, are in the `main` copy of `simulations/link_budget/RESULTS.md`. End-to-end dual-hop decode and re-encode was not run as a separate matrix. The P.1853 rain-fade time series was not implemented.
+Those IQ runs were executed on branch `main`. Earlier Status, RESULTS.md, and docs/test-results figures recorded before the protocol, receiver, and simulation fixes were invalid and are replaced on `main`. The recorded path under test was Handheld 1 <-> Station A <-- 100 km backbone --> Station B <-> Handheld 2. Handheld-to-station and station-to-handheld budgets were identical, so each pair was run once. Results, including adaptation failures, are in the `main` copy of `simulations/link_budget/RESULTS.md`. The P.1853 rain-fade time series was not implemented.
 
 GNU Radio 4 on this branch has no IQ modem path. IQ link-simulation coverage remains on `main`.
 
@@ -748,8 +748,6 @@ GNU Radio 4 has no IQ modem path. IQ regression, published graphs, and the link-
 live on branch **`main`**. Do not mix GNU Radio 3 and GNU Radio 4 APIs.
 
 Contributor and agent handoff (branch boundaries, completed scope, known limits): **[HANDOFF.md](HANDOFF.md)**.
-
-At this stage the codebase is **correct**, **tested**, and **documented**. The next work would only start if a new requirement comes in—for example GR4 Python bindings maturing enough to warrant a native IQ chain test, or a new protocol being added.
 
 ## Support
 
