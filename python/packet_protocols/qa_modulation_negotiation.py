@@ -90,6 +90,122 @@ class qa_modulation_negotiation(gr_unittest.TestCase):
         self.assertFalse(a.is_negotiating())
         self.assertFalse(b.is_negotiating())
 
+    def test_both_ends_agree_after_successful_negotiation(self):
+        modes = [
+            modulation_mode_t.MODE_2FSK,
+            modulation_mode_t.MODE_4FSK,
+            modulation_mode_t.MODE_QPSK,
+        ]
+        a = modulation_negotiation("A", modes, 1000)
+        b = modulation_negotiation("B", modes, 1000)
+        rca = adaptive_rate_control(initial_mode=modulation_mode_t.MODE_2FSK)
+        rcb = adaptive_rate_control(initial_mode=modulation_mode_t.MODE_2FSK)
+        a.set_auto_negotiation_enabled(True, rca)
+        b.set_auto_negotiation_enabled(True, rcb)
+
+        def make_sender(peer):
+            def sender(cmd, data):
+                peer.handle_negotiation_frame(cmd, list(data))
+
+            return sender
+
+        a.set_kiss_frame_sender(make_sender(b))
+        b.set_kiss_frame_sender(make_sender(a))
+        for _ in range(8):
+            b.send_quality_feedback("A", 18.0, 0.0001, 0.9)
+        self.assertEqual(a.get_negotiated_mode(), b.get_negotiated_mode())
+        self.assertNotEqual(a.get_negotiated_mode(), modulation_mode_t.MODE_2FSK)
+        self.assertEqual(rca.get_modulation_mode(), rcb.get_modulation_mode())
+        self.assertFalse(a.is_negotiating())
+        self.assertFalse(b.is_negotiating())
+
+    def test_lost_ack_does_not_leave_ends_on_different_modes(self):
+        modes = [
+            modulation_mode_t.MODE_2FSK,
+            modulation_mode_t.MODE_4FSK,
+            modulation_mode_t.MODE_QPSK,
+        ]
+        a = modulation_negotiation("A", modes, 1000)
+        b = modulation_negotiation("B", modes, 1000)
+        rca = adaptive_rate_control(initial_mode=modulation_mode_t.MODE_2FSK)
+        rcb = adaptive_rate_control(initial_mode=modulation_mode_t.MODE_2FSK)
+        a.set_auto_negotiation_enabled(True, rca)
+        b.set_auto_negotiation_enabled(True, rcb)
+        drop_ack = {"on": True}
+
+        def make_sender(peer):
+            def sender(cmd, data):
+                if drop_ack["on"] and int(cmd) == 0x12:
+                    peer.note_missed_control_frame()
+                    return
+                peer.handle_negotiation_frame(cmd, list(data))
+
+            return sender
+
+        a.set_kiss_frame_sender(make_sender(b))
+        b.set_kiss_frame_sender(make_sender(a))
+        b.send_quality_feedback("A", 18.0, 0.0001, 0.9)
+        self.assertEqual(a.get_negotiated_mode(), b.get_negotiated_mode())
+        self.assertEqual(a.get_negotiated_mode(), modulation_mode_t.MODE_2FSK)
+        self.assertEqual(rca.get_modulation_mode(), modulation_mode_t.MODE_2FSK)
+        self.assertEqual(rcb.get_modulation_mode(), modulation_mode_t.MODE_2FSK)
+
+    def test_repeated_loss_notifies_peer_and_falls_both_ends_back(self):
+        modes = [
+            modulation_mode_t.MODE_2FSK,
+            modulation_mode_t.MODE_4FSK,
+            modulation_mode_t.MODE_QPSK,
+        ]
+        a = modulation_negotiation("A", modes, 1000)
+        b = modulation_negotiation("B", modes, 1000)
+        rca = adaptive_rate_control(initial_mode=modulation_mode_t.MODE_2FSK)
+        rcb = adaptive_rate_control(initial_mode=modulation_mode_t.MODE_2FSK)
+        a.set_auto_negotiation_enabled(True, rca)
+        b.set_auto_negotiation_enabled(True, rcb)
+        drop_feedback = {"on": False}
+
+        def sender_from_a(cmd, data):
+            b.handle_negotiation_frame(cmd, list(data))
+
+        def sender_from_b(cmd, data):
+            if drop_feedback["on"] and int(cmd) == 0x14:
+                a.note_missed_control_frame()
+                return
+            a.handle_negotiation_frame(cmd, list(data))
+
+        a.set_kiss_frame_sender(sender_from_a)
+        b.set_kiss_frame_sender(sender_from_b)
+        for _ in range(8):
+            b.send_quality_feedback("A", 18.0, 0.0001, 0.9)
+        self.assertEqual(a.get_negotiated_mode(), b.get_negotiated_mode())
+        self.assertNotEqual(a.get_negotiated_mode(), modulation_mode_t.MODE_2FSK)
+        drop_feedback["on"] = True
+        for _ in range(3):
+            b.send_quality_feedback("A", 18.0, 0.0001, 0.9)
+        self.assertEqual(a.get_negotiated_mode(), modulation_mode_t.MODE_2FSK)
+        self.assertEqual(b.get_negotiated_mode(), modulation_mode_t.MODE_2FSK)
+        drop_feedback["on"] = False
+        for _ in range(8):
+            b.send_quality_feedback("A", 18.0, 0.0001, 0.9)
+        self.assertEqual(a.get_negotiated_mode(), b.get_negotiated_mode())
+        self.assertNotEqual(a.get_negotiated_mode(), modulation_mode_t.MODE_2FSK)
+
+    def test_receiver_quality_measurement_does_not_change_mode(self):
+        modes = [
+            modulation_mode_t.MODE_2FSK,
+            modulation_mode_t.MODE_4FSK,
+            modulation_mode_t.MODE_QPSK,
+        ]
+        b = modulation_negotiation("B", modes, 1000)
+        rcb = adaptive_rate_control(
+            initial_mode=modulation_mode_t.MODE_2FSK, enable_adaptation=True
+        )
+        b.set_auto_negotiation_enabled(True, rcb)
+        rcb.update_quality(40.0, 0.00001, 0.99)
+        self.assertEqual(b.get_negotiated_mode(), modulation_mode_t.MODE_2FSK)
+        self.assertEqual(rcb.get_modulation_mode(), modulation_mode_t.MODE_2FSK)
+        self.assertNotEqual(rcb.get_recommended_mode(), modulation_mode_t.MODE_2FSK)
+
     def test_quality_feedback_clamps_to_supported_modes(self):
         modes = [
             modulation_mode_t.MODE_2FSK,

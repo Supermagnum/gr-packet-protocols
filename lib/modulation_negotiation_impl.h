@@ -47,7 +47,10 @@ class modulation_negotiation_impl : public modulation_negotiation {
   float d_remote_ber{ 0.0f };
   float d_remote_quality{ 0.0f };
   bool d_have_remote_quality{ false };
+  bool d_awaiting_resp{ false };
   bool d_awaiting_ack{ false };
+  bool d_awaiting_confirm{ false };
+  bool d_falling_back{ false };
   int d_missed_control_frames{ 0 };
   int d_fallback_limit{ 3 };
 
@@ -86,9 +89,12 @@ class modulation_negotiation_impl : public modulation_negotiation {
   void check_mode_change();
 
   void apply_negotiated_mode(modulation_mode_t mode);
+  void abort_negotiation();
+  void complete_handshake(modulation_mode_t mode);
   void fallback_to_2fsk();
   void note_good_control_frame();
   void check_negotiation_timeout();
+  void retry_pending_handshake();
 };
 
 } // namespace packet_protocols

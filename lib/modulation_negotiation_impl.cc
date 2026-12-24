@@ -99,10 +99,10 @@ void modulation_negotiation_impl::check_negotiation_timeout()
                    .count() -
                d_negotiation_start_time;
   if (elapsed > static_cast<long long>(d_negotiation_timeout_ms)) {
-    d_negotiating = false;
-    d_awaiting_ack = false;
-    d_pending_mode = d_negotiated_mode;
-    note_missed_control_frame();
+    abort_negotiation();
+    d_missed_control_frames += 1;
+    if (d_missed_control_frames >= d_fallback_limit)
+      fallback_to_2fsk();
   }
 }
 
@@ -124,12 +124,15 @@ void modulation_negotiation_impl::initiate_negotiation(
   d_remote_station_id = remote_station_id;
   d_pending_mode = proposed_mode;
   d_negotiating = true;
+  d_awaiting_resp = true;
+  d_awaiting_ack = false;
+  d_awaiting_confirm = false;
   d_negotiation_start_time =
       std::chrono::duration_cast<std::chrono::milliseconds>(
           std::chrono::steady_clock::now().time_since_epoch())
           .count();
 
-  // Encode and send negotiation request frame
+  // Encode and send negotiation request frame in the mode both ends still use.
   std::vector<uint8_t> frame_data = encode_negotiation_request(
       d_station_id, proposed_mode, d_supported_modes);
   send_kiss_frame(KISS_CMD_NEG_REQ, frame_data);
@@ -162,15 +165,68 @@ void modulation_negotiation_impl::apply_negotiated_mode(modulation_mode_t mode)
 {
   d_negotiated_mode = mode;
   d_pending_mode = mode;
+  d_last_monitored_mode = mode;
   if (d_rate_control)
     d_rate_control->set_modulation_mode(mode);
 }
 
+void modulation_negotiation_impl::abort_negotiation()
+{
+  d_negotiating = false;
+  d_awaiting_resp = false;
+  d_awaiting_ack = false;
+  d_awaiting_confirm = false;
+  d_pending_mode = d_negotiated_mode;
+}
+
+void modulation_negotiation_impl::complete_handshake(modulation_mode_t mode)
+{
+  apply_negotiated_mode(mode);
+  abort_negotiation();
+}
+
 void modulation_negotiation_impl::fallback_to_2fsk()
 {
+  if (d_falling_back) {
+    apply_negotiated_mode(modulation_mode_t::MODE_2FSK);
+    abort_negotiation();
+    return;
+  }
+  d_falling_back = true;
+  std::vector<uint8_t> frame_data =
+      encode_mode_change(d_station_id, modulation_mode_t::MODE_2FSK);
+  // Announce in the mode both ends are still using, switch, then announce
+  // again in 2FSK so a peer that missed the first notice can still follow.
+  if (d_negotiated_mode != modulation_mode_t::MODE_2FSK) {
+    send_kiss_frame(KISS_CMD_MODE_CHANGE, frame_data);
+    apply_negotiated_mode(modulation_mode_t::MODE_2FSK);
+  }
+  send_kiss_frame(KISS_CMD_MODE_CHANGE, frame_data);
   apply_negotiated_mode(modulation_mode_t::MODE_2FSK);
-  d_negotiating = false;
-  d_awaiting_ack = false;
+  abort_negotiation();
+  d_falling_back = false;
+}
+
+void modulation_negotiation_impl::retry_pending_handshake()
+{
+  if (!d_negotiating)
+    return;
+  d_negotiation_start_time =
+      std::chrono::duration_cast<std::chrono::milliseconds>(
+          std::chrono::steady_clock::now().time_since_epoch())
+          .count();
+  if (d_awaiting_resp) {
+    std::vector<uint8_t> frame_data = encode_negotiation_request(
+        d_station_id, d_pending_mode, d_supported_modes);
+    send_kiss_frame(KISS_CMD_NEG_REQ, frame_data);
+  } else if (d_awaiting_ack) {
+    std::vector<uint8_t> resp_data =
+        encode_negotiation_response(d_station_id, true, d_pending_mode);
+    send_kiss_frame(KISS_CMD_NEG_RESP, resp_data);
+  } else if (d_awaiting_confirm) {
+    std::vector<uint8_t> ack_data = encode_mode_change(d_station_id, d_pending_mode);
+    send_kiss_frame(KISS_CMD_NEG_ACK, ack_data);
+  }
 }
 
 void modulation_negotiation_impl::note_good_control_frame()
@@ -226,8 +282,16 @@ void modulation_negotiation_impl::handle_negotiation_frame(uint8_t command,
         if (accept) {
           d_pending_mode = pick;
           d_remote_station_id = remote_id;
+          d_awaiting_resp = false;
           d_awaiting_ack = true;
+          d_awaiting_confirm = false;
           d_negotiating = true;
+          d_negotiation_start_time =
+              std::chrono::duration_cast<std::chrono::milliseconds>(
+                  std::chrono::steady_clock::now().time_since_epoch())
+                  .count();
+          // Stay on the current mode. The initiator must still be able to
+          // receive this response, and the later ACK, in that mode.
           std::vector<uint8_t> resp_data =
               encode_negotiation_response(d_station_id, true, pick);
           send_kiss_frame(KISS_CMD_NEG_RESP, resp_data);
@@ -254,15 +318,22 @@ void modulation_negotiation_impl::handle_negotiation_frame(uint8_t command,
         note_good_control_frame();
         if (accepted) {
           d_negotiated_modes[remote_id] = negotiated_mode;
-          d_negotiating = false;
-          apply_negotiated_mode(negotiated_mode);
-
+          d_pending_mode = negotiated_mode;
+          d_remote_station_id = remote_id;
+          d_awaiting_resp = false;
+          d_awaiting_confirm = true;
+          d_awaiting_ack = false;
+          d_negotiating = true;
+          d_negotiation_start_time =
+              std::chrono::duration_cast<std::chrono::milliseconds>(
+                  std::chrono::steady_clock::now().time_since_epoch())
+                  .count();
+          // Send the ACK in the mode both ends are still using. Do not apply
+          // the new mode until the peer confirms that it received this ACK.
           std::vector<uint8_t> ack_data = encode_mode_change(d_station_id, negotiated_mode);
           send_kiss_frame(KISS_CMD_NEG_ACK, ack_data);
         } else {
-          // Negotiation rejected
-          d_negotiating = false;
-          d_pending_mode = d_negotiated_mode;
+          abort_negotiation();
         }
       } else {
         d_missed_control_frames += 1;
@@ -272,7 +343,32 @@ void modulation_negotiation_impl::handle_negotiation_frame(uint8_t command,
       break;
     }
     
-    case KISS_CMD_NEG_ACK:
+    case KISS_CMD_NEG_ACK: {
+      std::string remote_id;
+      modulation_mode_t new_mode;
+
+      if (decode_mode_change(data, length, remote_id, new_mode)) {
+        note_good_control_frame();
+        d_negotiated_modes[remote_id] = new_mode;
+        if (d_awaiting_ack) {
+          // Peer acknowledged the response. Confirm in the current mode, then
+          // switch only after that confirmation has been sent.
+          d_pending_mode = new_mode;
+          std::vector<uint8_t> confirm_data =
+              encode_mode_change(d_station_id, d_pending_mode);
+          send_kiss_frame(KISS_CMD_NEG_ACK, confirm_data);
+          complete_handshake(d_pending_mode);
+        } else if (d_awaiting_confirm) {
+          complete_handshake(d_pending_mode);
+        }
+      } else {
+        d_missed_control_frames += 1;
+        if (d_missed_control_frames >= d_fallback_limit)
+          fallback_to_2fsk();
+      }
+      break;
+    }
+
     case KISS_CMD_MODE_CHANGE: {
       std::string remote_id;
       modulation_mode_t new_mode;
@@ -280,9 +376,14 @@ void modulation_negotiation_impl::handle_negotiation_frame(uint8_t command,
       if (decode_mode_change(data, length, remote_id, new_mode)) {
         note_good_control_frame();
         d_negotiated_modes[remote_id] = new_mode;
-        d_negotiating = false;
-        d_awaiting_ack = false;
-        apply_negotiated_mode(new_mode);
+        // A lone mode-change is not a completed negotiation. The only
+        // unilateral switch allowed here is a shared fallback to 2FSK.
+        if (new_mode == modulation_mode_t::MODE_2FSK) {
+          if (d_negotiated_mode == modulation_mode_t::MODE_2FSK)
+            abort_negotiation();
+          else
+            fallback_to_2fsk();
+        }
       } else {
         d_missed_control_frames += 1;
         if (d_missed_control_frames >= d_fallback_limit)
@@ -326,7 +427,9 @@ void modulation_negotiation_impl::handle_negotiation_frame(uint8_t command,
             if (!found)
               proposed = d_negotiated_mode;
           }
-          if (proposed != d_negotiated_mode && !d_negotiating) {
+          if (d_negotiating) {
+            retry_pending_handshake();
+          } else if (proposed != d_negotiated_mode) {
             initiate_negotiation(remote_id, proposed);
           }
         }
