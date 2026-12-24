@@ -40,8 +40,12 @@ struct ModulationNegotiation : gr::Block<ModulationNegotiation, gr::NoTagPropaga
     detail::ModulationMode negotiated_mode{detail::ModulationMode::mode_4fsk};
     std::unordered_map<std::string, detail::ModulationMode> negotiated_peers{};
     int missed_control_frames{0};
+    detail::NegotiationSession session{};
 
-    void start() noexcept {}
+    void start() noexcept {
+        session.negotiated_mode = negotiated_mode;
+        session.pending_mode    = negotiated_mode;
+    }
 
     [[nodiscard]] gr::work::Status processBulk() noexcept { return gr::work::Status::OK; }
 
@@ -93,17 +97,21 @@ struct ModulationNegotiation : gr::Block<ModulationNegotiation, gr::NoTagPropaga
             const std::uint8_t* data = pay->data();
             const std::size_t   len  = pay->size();
 
+            session.negotiated_mode         = negotiated_mode;
+            session.peers                   = negotiated_peers;
+            session.missed_control_frames   = missed_control_frames;
             detail::dispatch_negotiation_command(
                 station_identifier.value,
                 supported_modes,
-                negotiated_mode,
-                negotiated_peers,
+                session,
                 cmd_byte,
                 data,
                 len,
                 [this](std::uint8_t c, std::vector<std::uint8_t>&& pb) { publish_pdu(c, std::move(pb)); },
-                nullptr,
-                &missed_control_frames);
+                nullptr);
+            negotiated_mode         = session.negotiated_mode;
+            negotiated_peers        = session.peers;
+            missed_control_frames   = session.missed_control_frames;
         }
     }
 };

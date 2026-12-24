@@ -52,6 +52,7 @@ struct AdaptiveModulator : gr::Block<AdaptiveModulator, gr::NoTagPropagation> {
     detail::ModulationMode                   negotiated_mode{detail::ModulationMode::mode_4fsk};
     std::unordered_map<std::string, detail::ModulationMode> negotiated_peers{};
     int missed_control_frames{0};
+    detail::NegotiationSession session{};
 
     void start() noexcept {
         rate_engine.emplace(static_cast<detail::ModulationMode>(adaptation_seed_mode.value),
@@ -60,7 +61,9 @@ struct AdaptiveModulator : gr::Block<AdaptiveModulator, gr::NoTagPropagation> {
                             tier4_enabled.value);
         rate_engine->set_local_switching_enabled(false);
         rate_engine->set_supported_modes(detail::parse_csv_modes(supported_modes_csv.value));
-        negotiated_mode = rate_engine->current_mode();
+        negotiated_mode         = rate_engine->current_mode();
+        session.negotiated_mode = negotiated_mode;
+        session.pending_mode    = negotiated_mode;
     }
 
     [[nodiscard]] gr::work::Status processBulk() noexcept { return gr::work::Status::OK; }
@@ -122,10 +125,20 @@ struct AdaptiveModulator : gr::Block<AdaptiveModulator, gr::NoTagPropagation> {
                     proposed = detail::next_supported_mode_up(
                         negotiated_mode, recommended, supported_modes, &*rate_engine);
                 }
-                if (proposed != negotiated_mode) {
-                    publish_kiss_wire(detail::kiss_cmd_neg_req,
-                                      detail::encode_negotiation_request(
-                                          station_identifier.value, proposed, supported_modes));
+                session.negotiated_mode = negotiated_mode;
+                if (session.negotiating) {
+                    detail::retry_pending_handshake(
+                        station_identifier.value,
+                        supported_modes,
+                        session,
+                        [this](std::uint8_t c, std::vector<std::uint8_t>&& pb) { publish_kiss_wire(c, std::move(pb)); });
+                } else if (proposed != negotiated_mode) {
+                    detail::start_negotiation(
+                        station_identifier.value,
+                        supported_modes,
+                        session,
+                        proposed,
+                        [this](std::uint8_t c, std::vector<std::uint8_t>&& pb) { publish_kiss_wire(c, std::move(pb)); });
                 }
             }
             return;
@@ -156,19 +169,24 @@ struct AdaptiveModulator : gr::Block<AdaptiveModulator, gr::NoTagPropagation> {
                 if (pay == nullptr) [[unlikely]] {
                     continue;
                 }
+                session.negotiated_mode       = negotiated_mode;
+                session.peers                 = negotiated_peers;
+                session.missed_control_frames = missed_control_frames;
                 detail::dispatch_negotiation_command(
                     station_identifier.value,
                     supported_modes,
-                    negotiated_mode,
-                    negotiated_peers,
+                    session,
                     static_cast<std::uint8_t>(*cmd_u64),
                     pay->data(),
                     pay->size(),
                     [this](std::uint8_t c, std::vector<std::uint8_t>&& pb) { publish_kiss_wire(c, std::move(pb)); },
-                    rate_engine ? &*rate_engine : nullptr,
-                    &missed_control_frames);
+                    rate_engine ? &*rate_engine : nullptr);
+                negotiated_mode       = session.negotiated_mode;
+                negotiated_peers      = session.peers;
+                missed_control_frames = session.missed_control_frames;
                 if (rate_engine.has_value() && rate_engine->current_mode() != negotiated_mode) {
-                    negotiated_mode = rate_engine->current_mode();
+                    negotiated_mode         = rate_engine->current_mode();
+                    session.negotiated_mode = negotiated_mode;
                 }
             }
         }
